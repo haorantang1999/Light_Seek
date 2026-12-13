@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   IconDarkOutline16,
   IconDataOutline16,
@@ -18,14 +18,20 @@ import {
 } from '../../services/chat/backup.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { useChatStore } from '../../services/chat/store.js'
+import { ApiError, fetchModels } from '../../services/api/client.js'
+import { PROVIDERS, getProvider } from '../../config/providers.js'
 import { regionCodes, getRegionName, provinces } from '../../services/location.js'
 import {
   isChineseBrowser,
+  setAccent,
+  setFetchedModels,
   setLocale,
   setLocation,
+  setProviderId,
   setThemePreference,
   setTtsVoice,
   useSettings,
+  type Accent,
   type ThemePreference,
 } from '../../services/settings.js'
 import { useTranslate, type TranslationKey, type TranslationMessage } from '../../i18n/index.js'
@@ -67,6 +73,14 @@ const SettingsContent = ({
   const [section, setSection] = useState(() => useSettingsDialog.getState().section)
   // 切换分组不丢失正在输入的 API Key
   const apiKeyEditor = useApiKeyEditor()
+  const providerId = useSettings((state) => state.providerId)
+  // 切换提供方后，Key 输入框回到该厂商自己的已保存状态
+  useEffect(() => {
+    apiKeyEditor.setEditing(false)
+    apiKeyEditor.form.setValue('')
+    // apiKeyEditor 每次渲染都是新对象，只需在 providerId 变化时重置
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [providerId])
   const historyDelete = useHistoryDelete()
   const replacingHistory = useChatStore((state) => state.importingHistory)
   const historyBusy = historyImport.busy || historyDelete.busy || replacingHistory
@@ -103,13 +117,20 @@ const SettingsContent = ({
           {section === 'general' ? (
             <>
               <ThemeSetting />
+              <AccentSetting />
               <LocaleSetting />
               <TtsVoiceSetting />
+              <ProviderSetting />
+              <ApiKeyField editor={apiKeyEditor} />
+              <FetchModelsSetting />
+              <div className={styles.cell}>
+                <div className={styles.description}>{t('apiKeyPrivacyHint')}</div>
+              </div>
               <LocationSetting />
+              {isMobile ? <ApiKeyConfirm editor={apiKeyEditor} /> : null}
             </>
           ) : (
             <>
-              <ApiKeyField editor={apiKeyEditor} />
               <ImportHistory historyImport={historyImport} disabled={historyBusy} />
               <ExportHistory disabled={historyBusy} />
               <SettingCell
@@ -127,7 +148,6 @@ const SettingsContent = ({
                   </Button>
                 }
               />
-              {isMobile ? <ApiKeyConfirm editor={apiKeyEditor} /> : null}
             </>
           )}
         </div>
@@ -317,6 +337,144 @@ const TtsVoiceSetting = () => {
         />
       }
     />
+  )
+}
+
+/** 模型来源：切换提供方；模型与思考强度在聊天框内选择 */
+const ProviderSetting = () => {
+  const t = useTranslate()
+  const providerId = useSettings((state) => state.providerId)
+  const provider = getProvider(providerId)
+  return (
+    <SettingCell
+      label={t('settingsProvider')}
+      description={provider.openai?.base ?? provider.apiOrigin}
+      status={null}
+      action={
+        <Select
+          ariaLabel={t('settingsProvider')}
+          value={provider.id}
+          options={PROVIDERS.filter((item) => item.enabled).map((item) => ({
+            value: item.id,
+            label: item.label,
+          }))}
+          onChange={setProviderId}
+        />
+      }
+    />
+  )
+}
+
+/**
+ * 一键获取模型：拉取当前厂商的官方模型列表并写入配置，聊天框的模型下拉随之更新。
+ * 拉取不产生对话费用；厂商不提供模型列表接口时给出提示并保留预置模型。
+ */
+const FetchModelsSetting = () => {
+  const t = useTranslate()
+  const providerId = useSettings((state) => state.providerId)
+  const apiKey = useSettings((state) => state.apiKey)
+  const [loading, setLoading] = useState(false)
+  const [status, setStatus] = useState<Status>(null)
+
+  // 切换厂商后上一家的结果不再适用
+  useEffect(() => {
+    setStatus(null)
+  }, [providerId])
+
+  const run = async () => {
+    if (loading) {
+      return
+    }
+    if (!apiKey) {
+      setStatus({ key: 'settingsFetchModelsNeedKey', error: true })
+      return
+    }
+    setLoading(true)
+    setStatus(null)
+    try {
+      const ids = await fetchModels(apiKey)
+      setFetchedModels(providerId, ids)
+      setStatus({ key: 'settingsFetchModelsSuccess', params: { count: String(ids.length) } })
+    } catch (error) {
+      // 端点不存在、响应为空这类本地化错误直接展示原文，其余带上服务端信息
+      setStatus(
+        error instanceof ApiError && error.localMessage
+          ? { key: error.localMessage.key, params: error.localMessage.params, error: true }
+          : {
+              key: 'settingsFetchModelsFailed',
+              params: { message: error instanceof Error ? error.message : String(error) },
+              error: true,
+            }
+      )
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <SettingCell
+      label={t('settingsFetchModels')}
+      description={t('settingsFetchModelsHint')}
+      status={status}
+      action={
+        <Button
+          variant="outlined"
+          size="m"
+          className={styles.cellButton}
+          disabled={loading}
+          onClick={() => void run()}
+        >
+          {loading ? t('settingsFetchingModels') : t('settingsFetchModels')}
+        </Button>
+      }
+    />
+  )
+}
+
+/** 主题色预设：色块 + 名称，选中后写入 body[data-accent] */const accentOptions: { value: Accent; label: TranslationKey; color: string }[] = [
+  { value: 'blue', label: 'settingsAccentBlue', color: 'rgb(57, 100, 254)' },
+  { value: 'teal', label: 'settingsAccentTeal', color: 'rgb(13, 148, 136)' },
+  { value: 'emerald', label: 'settingsAccentEmerald', color: 'rgb(5, 150, 105)' },
+  { value: 'amber', label: 'settingsAccentAmber', color: 'rgb(217, 119, 6)' },
+  { value: 'violet', label: 'settingsAccentViolet', color: 'rgb(124, 58, 237)' },
+  { value: 'rose', label: 'settingsAccentRose', color: 'rgb(225, 29, 72)' },
+  { value: 'graphite', label: 'settingsAccentGraphite', color: 'rgb(82, 82, 91)' },
+]
+
+const AccentSetting = () => {
+  const t = useTranslate()
+  const accent = useSettings((state) => state.accent)
+  const label = t('settingsAccent')
+  return (
+    <div className={styles.theme}>
+      {label}
+      <div role="radiogroup" aria-label={label} className={styles.themeOptions}>
+        {accentOptions.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={accent === option.value}
+            className={clsx(
+              styles.themeOption,
+              accent === option.value && styles.themeOptionSelected
+            )}
+            onClick={() => setAccent(option.value)}
+          >
+            <span
+              aria-hidden
+              style={{
+                width: '14px',
+                height: '14px',
+                borderRadius: '4px',
+                backgroundColor: option.color,
+              }}
+            />
+            {t(option.label)}
+          </button>
+        ))}
+      </div>
+    </div>
   )
 }
 

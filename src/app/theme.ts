@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { useSettings, type ThemePreference } from '../services/settings.js'
+import { useSettings, type Accent, type ThemePreference } from '../services/settings.js'
 
 export type Theme = 'light' | 'dark'
 
@@ -60,12 +60,27 @@ const syncTheme = () => {
   }
 }
 
+/** 主题色预设通过 body[data-accent] 生效；默认蓝色不写属性，沿用 theme.css 的基础值 */
+const applyAccent = (accent: Accent) => {
+  if (accent === 'blue') {
+    document.body.removeAttribute('data-accent')
+  } else {
+    document.body.setAttribute('data-accent', accent)
+  }
+}
+
 /** 首屏渲染前同步应用一次，之后随主题设置与系统深浅色变化更新 */
 export const setupTheme = () => {
   syncTheme()
+  applyAccent(useSettings.getState().accent)
   if (document.readyState !== 'complete') {
     window.addEventListener('load', syncPageBackground, { once: true })
   }
   query.addEventListener('change', syncTheme)
-  useSettings.subscribe(syncTheme)
+  useSettings.subscribe((state, previous) => {
+    syncTheme()
+    if (state.accent !== previous.accent) {
+      applyAccent(state.accent)
+    }
+  })
 }

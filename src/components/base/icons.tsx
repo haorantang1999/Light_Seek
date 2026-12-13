@@ -543,3 +543,17 @@ export const IconToastError16 = () => (
     />
   </svg>
 )
+
+/** 提示词增强：大小两个四角星 */
+export const IconSparkleOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M7 1.5C7.3 4.35 8.9 5.95 11.75 6.25C8.9 6.55 7.3 8.15 7 11C6.7 8.15 5.1 6.55 2.25 6.25C5.1 5.95 6.7 4.35 7 1.5Z"
+      fill="currentColor"
+    />
+    <path
+      d="M12.25 9.25C12.4 10.6 13.15 11.35 14.5 11.5C13.15 11.65 12.4 12.4 12.25 13.75C12.1 12.4 11.35 11.65 10 11.5C11.35 11.35 12.1 10.6 12.25 9.25Z"
+      fill="currentColor"
+    />
+  </svg>
+)

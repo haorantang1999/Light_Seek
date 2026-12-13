@@ -1,13 +1,33 @@
 import clsx from 'clsx'
-import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import {
   IconGlobeLanguageOutline14,
+  IconLoadingOutline16,
   IconPaperclipOutline16,
   IconSendOutline16,
+  IconSparkleOutline16,
   IconStopFill16,
   IconThinkOutline14,
 } from '../base/icons.js'
-import { setSearch, setThinking, useSettings } from '../../services/settings.js'
+import {
+  modelGroups,
+  modelOptions,
+  setEffort,
+  setModel,
+  setModelGroup,
+  setSearch,
+  setThinking,
+  useSettings,
+} from '../../services/settings.js'
+import { ALL_MODEL_GROUPS, getProvider } from '../../config/providers.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { sendMessage, stopReply, useChatStore } from '../../services/chat/store.js'
 import {
@@ -21,7 +41,9 @@ import {
   useDrafts,
 } from '../../services/chat/drafts.js'
 import { stopReadAloud } from '../../services/speech/readAloud.js'
+import { enhancePrompt } from '../../services/promptEnhance.js'
 import { IconButton } from '../base/IconButton.js'
+import { Select } from '../base/Select.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { ensureApiKey } from '../settings/settingsDialogState.js'
 import { DragMask, useFileDrop } from './DragMask.js'
@@ -53,6 +75,20 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const importingHistory = useChatStore((state) => state.importingHistory)
   const isMobile = useIsMobile()
   const search = useSettings((state) => state.search)
+  const providerId = useSettings((state) => state.providerId)
+  const model = useSettings((state) => state.model)
+  const modelGroup = useSettings((state) => state.modelGroup)
+  const effort = useSettings((state) => state.effort)
+  // 订阅拉取结果，「一键获取模型」后下拉立即刷新
+  const fetchedModels = useSettings((state) => state.fetchedModels)
+  const provider = getProvider(providerId)
+  // 只有拉到多家厂商的模型时才需要分组筛选
+  const groups = useMemo(
+    () => modelGroups(providerId, fetchedModels),
+    [providerId, fetchedModels]
+  )
+  // 语音走 DeepSeek 专有的 ASR / TTS 接口，其他提供方不提供
+  const voiceAvailable = provider.id === 'deepseek'
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const togglesRef = useRef<HTMLDivElement>(null)
@@ -129,6 +165,27 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   // 移动端录音时用频谱替代输入框内容
   const recording = voice.status === 'recording'
 
+  const [enhancing, setEnhancing] = useState(false)
+
+  /** 提示词增强：独立请求，成功后回填输入框，由用户决定是否发送 */
+  const enhance = async () => {
+    const current = getDraft(sessionId).text.trim()
+    if (!current || enhancing || !ensureApiKey()) {
+      return
+    }
+    setEnhancing(true)
+    try {
+      const result = await enhancePrompt(current, new AbortController().signal)
+      if (result) {
+        setText(result)
+      }
+    } catch {
+      showToast({ key: 'enhancePromptFailed', type: 'error' })
+    } finally {
+      setEnhancing(false)
+    }
+  }
+
   // 排队、上传中或上传失败的附件都留在输入框，全部上传成功后才能发送
   const canSend = !importingHistory && !streaming && voice.status === 'idle' && draftReady
 
@@ -200,55 +257,118 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
         </div>
       </div>
       <div className={styles.functionRow}>
-        {/* 深度思考 / 智能搜索开关，tooltip 在按钮上方 */}
+        {/* 模型 / 厂商分组 / 思考强度 / 深度思考与智能搜索开关，tooltip 在按钮上方 */}
         <div ref={togglesRef} className={styles.toggles}>
-          <Tooltip content={t('deactivatedThinkTooltip')}>
-            <button
-              type="button"
-              className={clsx(styles.toggle, thinking && styles.selected)}
-              aria-label={t('thinkingSwitch')}
-              aria-pressed={thinking}
-              onClick={() => setThinking(!thinking)}
-            >
-              <IconThinkOutline14 />
-              <span className={styles.toggleLabel}>{t('thinkingSwitch')}</span>
-            </button>
-          </Tooltip>
-          <Tooltip content={t('deactivatedSearchTooltip')}>
-            <button
-              type="button"
-              className={clsx(styles.toggle, search && styles.selected)}
-              aria-label={t('search')}
-              aria-pressed={search}
-              onClick={() => setSearch(!search)}
-            >
-              <IconGlobeLanguageOutline14 />
-              <span className={styles.toggleLabel}>{t('search')}</span>
-            </button>
-          </Tooltip>
+          <Select
+            ariaLabel={t('chatModel')}
+            className={styles.compactSelect}
+            value={model ?? provider.defaultModel}
+            options={modelOptions(providerId, modelGroup)}
+            onChange={setModel}
+          />
+          {groups.length > 1 ? (
+            <Select
+              ariaLabel={t('chatModelGroup')}
+              className={styles.compactSelect}
+              value={modelGroup}
+              options={[
+                { value: ALL_MODEL_GROUPS, label: t('modelGroupAll') },
+                ...groups.map((group) => ({ value: group, label: group })),
+              ]}
+              onChange={setModelGroup}
+            />
+          ) : null}
+          <Select
+            ariaLabel={t('chatEffort')}
+            className={styles.compactEffort}
+            value={effort}
+            options={[
+              { value: 'low', label: t('effortLow') },
+              { value: 'medium', label: t('effortMedium') },
+              { value: 'high', label: t('effortHigh') },
+              { value: 'max', label: t('effortMax') },
+            ]}
+            onChange={setEffort}
+          />
+          {/* 强制思考的模型不接受 thinking 开关，隐藏以免请求报错 */}
+          {provider.thinkingToggle ? (
+            <Tooltip content={t('deactivatedThinkTooltip')}>
+              <button
+                type="button"
+                className={clsx(styles.toggle, thinking && styles.selected)}
+                aria-label={t('thinkingSwitch')}
+                aria-pressed={thinking}
+                onClick={() => setThinking(!thinking)}
+              >
+                <IconThinkOutline14 />
+                <span className={styles.toggleLabel}>{t('thinkingSwitch')}</span>
+              </button>
+            </Tooltip>
+          ) : null}
+          {/* 智能搜索依赖 DeepSeek 服务端工具，其他提供方不提供 */}
+          {provider.deepseekExtensions ? (
+            <Tooltip content={t('deactivatedSearchTooltip')}>
+              <button
+                type="button"
+                className={clsx(styles.toggle, search && styles.selected)}
+                aria-label={t('search')}
+                aria-pressed={search}
+                onClick={() => setSearch(!search)}
+              >
+                <IconGlobeLanguageOutline14 />
+                <span className={styles.toggleLabel}>{t('search')}</span>
+              </button>
+            </Tooltip>
+          ) : null}
         </div>
         <div className={styles.right}>
-          <VoiceButton
-            status={voice.status}
-            disabled={!voice.available}
-            seconds={voice.seconds}
-            onClick={() => {
-              if (
-                voice.status !== 'idle' ||
-                (!useChatStore.getState().importingHistory && ensureApiKey())
-              ) {
-                void voice.toggle()
-              }
-            }}
-          />
           <IconButton
             size="m"
             tone="primary"
-            icon={<IconPaperclipOutline16 />}
-            tooltip={t('uploadFile')}
-            disabled={importingHistory}
-            onClick={() => ensureApiKey() && fileInputRef.current?.click()}
+            icon={
+              enhancing ? (
+                <span className={styles.enhancingIcon}>
+                  <IconLoadingOutline16 />
+                </span>
+              ) : (
+                <IconSparkleOutline16 />
+              )
+            }
+            tooltip={enhancing ? t('enhancingPrompt') : t('enhancePrompt')}
+            // 增强中不禁用，避免图标变淡看不出进度；重复点击由 enhancing 拦截
+            disabled={importingHistory || (!enhancing && !text.trim())}
+            onClick={() => {
+              if (!enhancing) {
+                void enhance()
+              }
+            }}
           />
+          {voiceAvailable ? (
+            <VoiceButton
+              status={voice.status}
+              disabled={!voice.available}
+              seconds={voice.seconds}
+              onClick={() => {
+                if (
+                  voice.status !== 'idle' ||
+                  (!useChatStore.getState().importingHistory && ensureApiKey())
+                ) {
+                  void voice.toggle()
+                }
+              }}
+            />
+          ) : null}
+          {/* 仅 DeepSeek 提供 Anthropic 兼容的 Files API */}
+          {provider.files ? (
+            <IconButton
+              size="m"
+              tone="primary"
+              icon={<IconPaperclipOutline16 />}
+              tooltip={t('uploadFile')}
+              disabled={importingHistory}
+              onClick={() => ensureApiKey() && fileInputRef.current?.click()}
+            />
+          ) : null}
           <input
             ref={fileInputRef}
             type="file"

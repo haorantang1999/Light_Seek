@@ -330,3 +330,30 @@
     cursor: not-allowed;
   }
 }
+
+/* 提示词增强进行中：让加载图标旋转，按钮保持可用外观以免变淡 */
+.enhancingIcon {
+  display: inline-flex;
+  animation: spin 0.8s linear infinite;
+}
+
+/* 模型与厂商下拉：宽度随内容收缩，避免挤压右侧按钮 */
+.compactSelect {
+  min-width: 0;
+  max-width: 168px;
+  padding: 0 34px 0 12px;
+
+  > span:last-child {
+    right: 10px;
+  }
+}
+
+/* 思考强度只有两三个字，进一步收紧 */
+.compactEffort {
+  min-width: 0;
+  padding: 0 32px 0 10px;
+
+  > span:last-child {
+    right: 8px;
+  }
+}

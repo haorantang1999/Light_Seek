@@ -1,75 +1,88 @@
-# chat-demo
+# 轻言（QingYan）
 
 [English](README.md) | 简体中文
 
-基于 DeepSeek API 的静态聊天示例。无需应用后端，浏览器直接请求配置的 API 服务。
+打开即聊的 Windows 桌面 AI 聊天应用。首个模型提供方为 DeepSeek，后续可通过适配层接入其它厂商。
 
-点击 [在线体验](https://deepseek-ai.github.io/chat-demo/) 即可使用，也可以前往 [Releases](https://github.com/deepseek-ai/deepseek-chat-demo/releases) 下载压缩包，解压后双击 `index.html` 在本地使用，无需安装或构建。首次使用时，请在设置中填写 API Key。
+> 本项目基于 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT License）二次开发。
+> 原项目的聊天 UI、流式逻辑、Markdown 渲染与会话存储全部保留，仅增加 Tauri 桌面外壳、品牌替换与提供方配置抽离。
 
-## 运行
+## 安装与使用
 
-准备 Node.js 22.12+ 和 pnpm：
+双击 `qingyan.exe`（或安装包）即可运行，无需安装、无需后端服务。
 
-```sh
-git clone https://github.com/deepseek-ai/chat-demo.git
-cd chat-demo
-pnpm install
-pnpm dev
-```
-
-打开 http://localhost:8090 。
-
-生成静态产物：
-
-```sh
-pnpm build
-```
-
-产物位于 `dist/`，可部署到静态服务器，也可直接打开 `dist/index.html`。直接打开时，浏览器和 API 服务需允许 `file://` 页面的存储与跨域请求。
+1. 首次启动后打开「设置 → 数据管理」，填写 DeepSeek API Key。
+2. 保存后即可开始聊天。API Key 与设置存在本机，会话存在本机 IndexedDB。
 
 ## 功能
 
 - 多会话、自动标题、重命名与删除；编辑提问、重新生成和切换消息分支。
 - 流式回答、深度思考、智能搜索、链接阅读与来源引用；支持停止和符合条件的继续生成。
-- 附件上传、粘贴与拖拽，语音输入和回复朗读；移动端录音时输入框首行显示实时频谱。
+- 附件上传、粘贴与拖拽，语音输入和回复朗读。
 - Markdown、代码高亮、KaTeX 公式和 Mermaid 图表。
-- 简体中文与英文、浅色与深色主题、移动端布局、位置设置、历史导入导出。
+- 简体中文与英文、浅色与深色主题。
+
+## 开发与构建
+
+需要 Node.js 22.12+、pnpm、Rust 1.92+ 以及 Windows 上的 MSVC 生成工具。
+
+```sh
+pnpm install
+pnpm tauri:dev     # 启动桌面窗口（自动拉起 rspack 开发服务器，端口 8090）
+pnpm tauri:build   # 先构建前端到 dist/，再产出 exe 与安装包
+```
+
+| 命令              | 用途                              |
+| ----------------- | --------------------------------- |
+| `pnpm dev`        | 仅启动前端开发服务器              |
+| `pnpm build`      | 构建前端到 `dist/`                |
+| `pnpm tauri:dev`  | 启动桌面窗口（开发模式）          |
+| `pnpm tauri:build`| 构建 exe 与安装包                 |
+| `pnpm type`       | TypeScript 类型检查               |
+| `pnpm lint`       | oxlint 检查                       |
+| `pnpm format`     | oxfmt 格式化                      |
+
+产物位置：
+
+- 可执行文件：`src-tauri/target/release/qingyan.exe`
+- 安装包：`src-tauri/target/release/bundle/`
+
+## 接入新厂商
+
+API 地址与默认模型的唯一来源是 [`src/config/providers.ts`](./src/config/providers.ts)：
+
+```ts
+export const PROVIDERS: ProviderConfig[] = [
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    apiOrigin: 'https://api.deepseek.com',
+    defaultModel: 'deepseek-flash',
+    enabled: true,
+  },
+  // 追加一项即可，例如：
+  // { id: 'openai', label: 'OpenAI 兼容', apiOrigin: 'https://...', defaultModel: '...', enabled: false },
+]
+
+export const DEFAULT_PROVIDER_ID = 'deepseek'
+```
+
+修改后重新执行 `pnpm tauri:build`，请求地址与默认模型随之变化，无需改动任何聊天组件。
+「设置 → 通用设置 → 模型来源」会只读显示当前生效的提供方。
+
+## 已知限制
+
+- **API Key 明文存储**：API Key 目前保存在 WebView 的 localStorage 中，未加密。
+  设置页已提示「API Key 仅保存在本机，不会上传到任何服务器」。后续计划改用系统凭据管理器加密存储。
+- **需要 WebView2 Runtime**：Windows 10/11 自带。若从 AI 编码工具的终端启动 exe，窗口会白屏
+  （工具沙箱注入的 DLL 会被 WebView2 的签名校验拦截），请直接双击 exe 运行。
 
 ## 数据
 
-API Key 和设置保存在浏览器 localStorage，会话及附件原件保存在 IndexedDB，本地数据按浏览器用户配置和站点源（origin）隔离。发送对话、上传附件和使用语音功能时，相应内容会提交给配置的 API 服务。
+API Key 和设置保存在本机 localStorage，会话及附件原件保存在本机 IndexedDB。发送对话、上传附件和使用语音功能时，相应内容会提交给配置的 API 服务。
 
-设置中的历史导入导出使用 ZIP 格式。导入会在确认并校验成功后替换全部本地会话和附件；导出包含会话与本地可用的图片原件，不包含 API Key、设置或非图片附件原件。格式与保留范围见[历史导入导出](src/services/chat/history/README.md)。
-
-设置 → 数据管理 → 删除所有对话，会在确认后清空全部本地会话、附件原件和未发送的草稿，停止正在生成的回复并回到新对话。API Key 和其他设置保留，已上传到 API 服务的文件不受影响。
-
-## 开发
-
-| 命令          | 用途                |
-| ------------- | ------------------- |
-| `pnpm dev`    | 启动开发服务器      |
-| `pnpm build`  | 构建到 `dist/`      |
-| `pnpm type`   | TypeScript 类型检查 |
-| `pnpm lint`   | oxlint 检查         |
-| `pnpm format` | oxfmt 格式化        |
-
-[rspack.config.ts](rspack.config.ts) 默认连接 `https://api.deepseek.com`。`createConfig({ apiOrigin, devServer })` 支持自定义 API 地址和开发服务器代理。
-
-聊天默认使用 `deepseek-flash`，通过 Anthropic 兼容的 Messages / Files API 通信；语音使用 ASR / TTS 接口。请求使用搜索、链接阅读、标题和 `latest_reminder` 等扩展，接入服务需支持相应能力。附件实际支持的格式以服务端校验为准。
-
-```text
-src/
-  app/                 应用布局、主题与全局样式
-  components/          聊天、设置、Markdown 等界面组件
-  i18n/                中英文文案
-  services/
-    api/               API 请求、SSE 与协议类型
-    chat/              会话、消息分支、本地存储与历史导入导出
-    markdown/          Markdown 解析、代码高亮与图表
-    speech/            录音与朗读
-  utils/               通用工具
-```
+设置中的历史导入导出使用 ZIP 格式。导入会在确认并校验成功后替换全部本地会话和附件；导出包含会话与本地可用的图片原件，不包含 API Key、设置或非图片附件原件。
 
 ## 许可证
 
-[MIT](LICENSE)。构建会将许可证复制到 `dist/LICENSE`，分发时请一并保留；第三方依赖遵循各自的许可证。
+[MIT](LICENSE)。本项目保留原项目的版权声明 `Copyright (c) 2026 DeepSeek`；构建会将许可证复制到 `dist/LICENSE`，分发时请一并保留；第三方依赖遵循各自的许可证。

@@ -4,7 +4,10 @@
  * 声明 deepseek_web_search / deepseek_read_url 或设置 safety_check.level 为 high 时进入扩展模式。
  */
 
-export type ChatModel = 'deepseek-flash' | 'deepseek-v4-pro'
+import type { Effort } from '../../config/providers.js'
+
+/** 模型 id 由提供方决定，取值见 src/config/providers.ts */
+export type ChatModel = string
 
 // ---------- 响应：内容块 ----------
 
@@ -180,6 +183,8 @@ export type CreateMessageRequest = {
   tools: (DeepseekWebSearchTool | DeepseekReadUrlTool)[]
   safety_check: { level: 'high' }
   title?: { enabled: boolean }
+  /** 思考强度；由 client.ts 按提供方映射到 output_config.effort 或 reasoning_effort */
+  effort?: Effort
 }
 
 // ---------- 响应：流式事件 ----------
