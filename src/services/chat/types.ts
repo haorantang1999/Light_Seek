@@ -2,6 +2,7 @@ import type { TranslationMessage } from '../../i18n/index.js'
 import type { ApiErrorKind } from '../api/client.js'
 import type {
   ChatModel,
+  InlineData,
   MessageUsage,
   ServerToolBlock,
   StopDetails,
@@ -25,6 +26,8 @@ export type FileAttachment = {
   isImage: boolean
   /** 具体 MIME；导入时没有原件或无法识别的为空字符串，不影响图片身份。 */
   mimeType: string
+  /** 内联内容：仅在不支持 Files API 的厂商下、构造请求时临时填充，不写回会话 */
+  inline?: InlineData
 }
 
 /** 本地消息的分支关系；字段缺省时按线性消息列表处理。 */
@@ -79,6 +82,8 @@ export type AssistantMessage = MessageBranch & {
   createdAt: number
   /** 未记录模型时为 null，续写使用当前默认模型。 */
   model: ChatModel | null
+  /** 生成这条回复的厂商；缺失（历史数据）时按当前厂商处理。 */
+  providerId?: string
   /** 请求时是否开启深度思考 */
   thinking?: boolean
   /** 请求时是否声明 deepseek_web_search；关闭时仍声明 deepseek_read_url */

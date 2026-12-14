@@ -2,17 +2,19 @@ import { create } from 'zustand'
 import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
 import { createId } from '../../utils/id.js'
 import { getProvider } from '../../config/providers.js'
-import { ApiError, streamMessage } from '../api/client.js'
-import type { ChatModel, CreateMessageRequest } from '../api/types.js'
+import { ApiError, completeOnce, streamMessage } from '../api/client.js'
+import type { ChatModel, CreateMessageRequest, InlineData } from '../api/types.js'
 import { extractFileIds, getFileErrorCode, isRetryableApiError } from '../api/errors.js'
 import {
   cancelUpload,
   checkImageFileIds,
   describeUploadError,
+  needsVision,
+  readInlineData,
   uploadAttachment,
   useUploads,
 } from '../attachments.js'
-import { useSettings } from '../settings.js'
+import { modelSupportsVision, useSettings } from '../settings.js'
 import { appendBranch, getVisibleMessages, normalizeSession, selectVersion } from './branches.js'
 import * as db from './db.js'
 import {
@@ -27,9 +29,19 @@ import {
   applyEvent,
   canContinueReply,
   getContextRounds,
+  getReplyText,
   settleReply,
+  toFileBlocks,
   toRequestMessages,
 } from './reply.js'
+import { MANAGER_SYSTEM, managerInput, type SwarmRoster } from './swarm.js'
+import {
+  closeSwarmLineup,
+  closeSwarmRun,
+  setSwarmRun,
+  type SwarmCard,
+  type SwarmRunStatus,
+} from './swarmState.js'
 import {
   toSessionSummary,
   type AssistantMessage,
@@ -266,12 +278,13 @@ export const bindChatPersistence = () => {
 
 /** 按当前开关创建回复：深度思考对应 thinking，智能搜索控制 deepseek_web_search。 */
 const createReply = (): AssistantMessage => {
-  const { thinking, search } = useSettings.getState()
+  const { thinking, search, providerId } = useSettings.getState()
   return {
     id: createId(),
     role: 'assistant',
     createdAt: Date.now(),
     model: currentModel(),
+    providerId,
     thinking,
     search,
     prefix: true,
@@ -453,6 +466,8 @@ export const replaceHistory = async (write: () => Promise<void>): Promise<number
 
 export const newChat = () => {
   if (!get().importingHistory) {
+    // 阵容弹窗属于离开前那个输入框，切走时收起，避免它跟到新会话里
+    closeSwarmLineup()
     set({ activeId: null })
     trimSessionCache()
   }
@@ -460,6 +475,7 @@ export const newChat = () => {
 
 export const selectSession = (id: string) => {
   if (!get().importingHistory && get().sessions.some((session) => session.id === id)) {
+    closeSwarmLineup()
     touchSession(id)
     set({ activeId: id })
     void ensureSessionLoaded(id)
@@ -520,6 +536,8 @@ const removeSessionData = async (id: string): Promise<boolean> => {
     unsavedSessions.delete(id)
     pendingFiles.delete(id)
     clearDraft(id)
+    // 会话没了，它的蜂群卡片也不该留在内存里
+    closeSwarmRun(id)
     set((state) => ({
       sessions: state.sessions.filter((session) => session.id !== id),
       sessionCache: Object.fromEntries(
@@ -556,11 +574,16 @@ export const stopReply = (sessionId: string) => getStreamController(sessionId)?.
  * 提交指定会话的最新草稿；null 表示新建会话。
  * 同步接收成功才清空草稿，附件原件由会话接管；保存失败仍通过保存入口重试。
  */
-export const sendMessage = (targetSessionId: string | null) => {
+export const sendMessage = (targetSessionId: string | null, roster?: SwarmRoster) => {
   if (get().importingHistory || !get().ready) {
     return false
   }
-  const prepared = prepareDraftMessage(getDraft(targetSessionId), useUploads.getState().tasks)
+  const inline = !getProvider(useSettings.getState().providerId).files
+  const prepared = prepareDraftMessage(
+    getDraft(targetSessionId),
+    useUploads.getState().tasks,
+    inline
+  )
   if (!prepared) {
     return false
   }
@@ -602,8 +625,8 @@ export const sendMessage = (targetSessionId: string | null) => {
     files: files.map(({ id, serverId, name, size, isImage, mimeType }) => ({
       id,
       serverId,
-      // 草稿附件已上传成功，每张图片都在上传前检查过长边，超限的已缩小。
-      imageSizeChecked: isImage,
+      // 上传成功的图片已在上传前检查过长边；内联附件没有 serverId，发送时再按需压缩。
+      imageSizeChecked: isImage && serverId !== null,
       name,
       size,
       isImage,
@@ -612,18 +635,37 @@ export const sendMessage = (targetSessionId: string | null) => {
     createdAt: now,
   }
   const reply = createReply()
+  /** 附件原件交给会话，发送成功后清空草稿 */
+  const commit = () => {
+    if (files.length > 0) {
+      pendingFiles.set(sessionId, [
+        ...(pendingFiles.get(sessionId) ?? []),
+        ...files.map(({ id, blob }) => ({ id, blob })),
+      ])
+    }
+    persist(sessionId)
+    clearSentDraft(targetSessionId)
+  }
+  if (roster) {
+    // 蜂群轮：成员回答只活在本轮卡片里，会话只写提问与汇总这一条回复
+    const reply: AssistantMessage = {
+      ...createReply(),
+      model: roster.managerModel,
+      providerId: roster.managerProvider,
+    }
+    updateSession(sessionId, (session) => ({
+      ...appendBranch(session, history.at(-1)?.id ?? null, [question, reply]),
+      updatedAt: now,
+    }))
+    commit()
+    void runSwarm(sessionId, question, reply, roster)
+    return true
+  }
   updateSession(sessionId, (session) => ({
     ...appendBranch(session, history.at(-1)?.id ?? null, [question, reply]),
     updatedAt: now,
   }))
-  if (files.length > 0) {
-    pendingFiles.set(sessionId, [
-      ...(pendingFiles.get(sessionId) ?? []),
-      ...files.map(({ id, blob }) => ({ id, blob })),
-    ])
-  }
-  persist(sessionId)
-  clearSentDraft(targetSessionId)
+  commit()
   void streamReply(sessionId, reply, { history, question })
   return true
 }
@@ -764,6 +806,85 @@ export const retryUpload = (sessionId: string, messageId: string) => {
 
 type Request = { history: Message[]; question: UserMessage; prefix?: AssistantMessage }
 
+/** 内联附件缓存：同一附件在一次请求里只读一次 */
+type InlineCache = Map<string, InlineData | null>
+
+/** 内联读取器：优先 IndexedDB；本轮刚加入的附件可能还没落盘，回退到待保存的原件 */
+const inlineLoader =
+  (sessionId: string) =>
+  async (id: string): Promise<Blob | undefined> =>
+    (await db.loadFile(id)) ?? pendingFiles.get(sessionId)?.find((file) => file.id === id)?.blob
+
+/**
+ * 不支持 Files API 的厂商：把一条提问的附件换成内联内容，不写回会话。
+ * 本地没有原件的附件（导入的历史附件）保持为空，不进入请求。
+ */
+const inlineUser = async (
+  message: UserMessage,
+  cache: InlineCache,
+  signal: AbortSignal,
+  load: (id: string) => Promise<Blob | undefined>,
+  model?: string,
+  providerId?: string
+): Promise<UserMessage> => {
+  if (
+    message.files.some((file) => needsVision(file.name)) &&
+    !modelSupportsVision(model, providerId)
+  ) {
+    throw new ApiError('http', { key: 'uploadModelNoVision' })
+  }
+  const files: FileAttachment[] = []
+  for (const file of message.files) {
+    if (!cache.has(file.id)) {
+      const blob = await load(file.id)
+      cache.set(file.id, blob ? await readInlineData(blob, file.name, signal) : null)
+    }
+    const data = cache.get(file.id)
+    // 内联优先于 file_id：切换厂商后旧 file_id 在新厂商下无效
+    files.push(data ? { ...file, serverId: null, inline: data } : { ...file, serverId: null })
+  }
+  return { ...message, files }
+}
+
+const inlineMessages = async (
+  messages: Message[],
+  cache: InlineCache,
+  signal: AbortSignal,
+  load: (id: string) => Promise<Blob | undefined>,
+  model?: string,
+  providerId?: string
+): Promise<Message[]> => {
+  const result: Message[] = []
+  for (const message of messages) {
+    result.push(
+      message.role === 'user'
+        ? await inlineUser(message, cache, signal, load, model, providerId)
+        : message
+    )
+  }
+  return result
+}
+
+/** 发送前准备请求快照：支持 Files API 的厂商补齐 serverId，否则把附件读成内联内容 */
+const prepareRequest = async (
+  sessionId: string,
+  request: Request,
+  signal: AbortSignal,
+  providerId: string
+) => {
+  // Files API 的 file_id 与上传凭证都属于某一个厂商，换厂商后的旧回复按内联处理
+  if (providerId === useSettings.getState().providerId && getProvider(providerId).files) {
+    return prepareFiles(sessionId, request, signal, providerId)
+  }
+  const cache: InlineCache = new Map()
+  const load = inlineLoader(sessionId)
+  return {
+    history: await inlineMessages(request.history, cache, signal, load),
+    question: await inlineUser(request.question, cache, signal, load),
+    prefix: request.prefix,
+  }
+}
+
 /**
  * 将 serverId 写回所有引用同一附件的消息。传入 null 会清除超限旧图的 ID，触发补传。
  * 尺寸标记随有效 ID 保存，因为本地保留的是原图，刷新后可以直接复用已检查的上传副本。
@@ -832,12 +953,17 @@ const refreshRequest = (sessionId: string, request: Request): Request => {
  * - 历史轮次（仅进入上下文的）中没有 serverId 的附件，多为导入的图片：从最新的消息往前逐张补传，
  *   失败静默跳过，该附件不进入本次请求，下次发送时再试。
  */
-const prepareFiles = async (sessionId: string, request: Request, signal: AbortSignal) => {
+const prepareFiles = async (
+  sessionId: string,
+  request: Request,
+  signal: AbortSignal,
+  providerId: string
+) => {
   const epoch = historyEpoch
   // 服务端判定 file_id 失效时会清掉会话里的 serverId，先用最新消息替换请求快照，
   // 否则快照里仍是旧 id，补传会直接复用它。
   request = refreshRequest(sessionId, request)
-  const apiKey = useSettings.getState().apiKey ?? ''
+  const apiKey = useSettings.getState().apiKeys[providerId] ?? ''
   const serverIds = new Map<string, string>()
   // 停止生成立即生效；上传本身不取消（输入框与其他消息可能共用同一任务），完成后照常写回 serverId
   const aborted = new Promise<never>((_, reject) => {
@@ -983,6 +1109,239 @@ const waitForRetry = (attempt: number, signal: AbortSignal) =>
     signal.addEventListener('abort', onAbort, { once: true })
   })
 
+/** 把请求错误转成回复上的错误信息，与单回复流保持一致 */
+const toReplyError = (error: unknown): AssistantMessage['error'] =>
+  error instanceof ApiError
+    ? {
+        kind: error.kind,
+        message: error.message,
+        status: error.status,
+        localMessage: error.localMessage,
+      }
+    : { kind: 'protocol', message: error instanceof Error ? error.message : String(error) }
+
+/**
+ * 蜂群轮：同一个 prompt 发给每个成员各自完整回答（只活在本轮卡片里，不写入会话），
+ * 全部结束后由主导模型汇总，汇总写入这条回复，随后卡片关闭。
+ */
+const runSwarm = async (
+  sessionId: string,
+  question: UserMessage,
+  reply: AssistantMessage,
+  roster: SwarmRoster
+) => {
+  const controller = new AbortController()
+  const wantsTitle = !getSession(sessionId)?.title
+  if (wantsTitle) {
+    titleRequests.add(controller)
+  }
+  set((state) => ({ streaming: { ...state.streaming, [sessionId]: controller } }))
+  const { apiKeys, effort, providerId: currentProviderId } = useSettings.getState()
+  const cache: InlineCache = new Map()
+  const load = inlineLoader(sessionId)
+  /**
+   * 同一厂商的附件只准备一次。缓存 Promise 而不是结果：同厂商的多个成员并发进入时
+   * 不会各跑一遍上传（旧写法先 await 再 set，并发下必然重复准备）。
+   * Files API 只对当前厂商可用，其它厂商一律内联。
+   */
+  const preparedByProvider = new Map<string, Promise<{ question: UserMessage }>>()
+  const prepareFor = (providerId: string, model: string) => {
+    const cached = preparedByProvider.get(providerId)
+    if (cached) {
+      return cached
+    }
+    const task = (async () => {
+      const provider = getProvider(providerId)
+      if (provider.id === currentProviderId && provider.files) {
+        return prepareFiles(sessionId, { history: [], question }, controller.signal, providerId)
+      }
+      return {
+        question: await inlineUser(question, cache, controller.signal, load, model, providerId),
+      }
+    })()
+    preparedByProvider.set(providerId, task)
+    return task
+  }
+
+  const cards: SwarmCard[] = roster.members.map((member, index) => ({
+    id: `${reply.id}-${index}`,
+    providerId: member.providerId,
+    model: member.model,
+    label: `${getProvider(member.providerId).label} · ${member.model}`,
+    status: 'pending',
+    text: '',
+  }))
+  let runStatus: SwarmRunStatus = 'running'
+  const publish = () =>
+    setSwarmRun(sessionId, { status: runStatus, task: question.content, cards: [...cards] })
+  publish()
+
+  let frame = 0
+  const flush = () => {
+    cancelAnimationFrame(frame)
+    frame = 0
+    publish()
+  }
+  const schedule = () => {
+    if (document.visibilityState === 'hidden') {
+      flush()
+    } else {
+      frame ||= requestAnimationFrame(flush)
+    }
+  }
+
+  try {
+    const answers = await Promise.all(
+      roster.members.map(async (member, index) => {
+        // 成员的回答只用于卡片展示与汇总，不写回会话
+        let draft: AssistantMessage = {
+          ...createReply(),
+          model: member.model,
+          thinking: false,
+          search: false,
+          prefix: false,
+        }
+        const blockIndexes = new Map<number, number>()
+        try {
+          const prepared = await prepareFor(member.providerId, member.model)
+          const messages = toRequestMessages([], prepared.question)
+          cards[index] = { ...cards[index], status: 'streaming' }
+          schedule()
+          const events = streamMessage(
+            apiKeys[member.providerId] ?? '',
+            {
+              model: member.model,
+              system: '',
+              messages,
+              thinking: { type: 'disabled' },
+              safety_check: SAFETY_CHECK,
+              // 成员不开联网搜索，避免 N 份搜索开销；阅读链接沿用默认
+              tools: serverTools(false),
+              effort,
+              ...(wantsTitle && index === 0 ? { title: { enabled: true } } : {}),
+            },
+            controller.signal,
+            member.providerId
+          )
+          for await (const event of events) {
+            if (
+              wantsTitle &&
+              index === 0 &&
+              event.type === 'message_delta' &&
+              event.delta.title?.trim() &&
+              !controller.signal.aborted &&
+              !get().importingHistory
+            ) {
+              const title = event.delta.title.trim()
+              updateSession(sessionId, (current) =>
+                current.title ? current : { ...current, title }
+              )
+              titleRequests.delete(controller)
+            }
+            draft = applyEvent(draft, event, Date.now(), blockIndexes)
+            cards[index] = { ...cards[index], text: getReplyText(draft) }
+            schedule()
+          }
+          cards[index] = { ...cards[index], status: 'done' }
+        } catch (error) {
+          cards[index] = controller.signal.aborted
+            ? { ...cards[index], status: 'stopped' }
+            : { ...cards[index], status: 'error', error: toReplyError(error) }
+        }
+        schedule()
+        return {
+          name: cards[index].label,
+          model: member.model,
+          text: cards[index].text,
+          // 失败或中途停止的成员只有部分内容，汇总时必须让主导模型知道
+          incomplete: cards[index].status !== 'done',
+        }
+      })
+    )
+
+    let finalReply = reply
+    if (controller.signal.aborted) {
+      runStatus = 'stopped'
+      finalReply = settleReply(reply, 'stopped', Date.now())
+      publish()
+    } else if (!answers.some((answer) => answer.text.trim())) {
+      runStatus = 'failed'
+      finalReply = settleReply(
+        reply,
+        'error',
+        Date.now(),
+        toReplyError(new ApiError('protocol', { key: 'swarmAllFailed' }))
+      )
+      publish()
+    } else {
+      runStatus = 'aggregating'
+      publish()
+      try {
+        const prepared = await prepareFor(roster.managerProvider, roster.managerModel)
+        const text = await completeOnce(
+          MANAGER_SYSTEM,
+          managerInput(question.content, answers),
+          controller.signal,
+          effort,
+          {
+            model: roster.managerModel,
+            files: toFileBlocks(prepared.question.files),
+            providerId: roster.managerProvider,
+            apiKey: apiKeys[roster.managerProvider] ?? '',
+          }
+        )
+        if (!text.trim()) {
+          throw new ApiError('protocol', { key: 'swarmSummaryEmpty' })
+        }
+        finalReply = settleReply(
+          { ...reply, blocks: [{ type: 'text', text }], stopReason: 'end_turn' },
+          'done',
+          Date.now()
+        )
+        runStatus = 'done'
+        // 汇总已经写进主对话，成员卡片没有继续停留的必要
+        closeSwarmRun(sessionId)
+      } catch (error) {
+        if (controller.signal.aborted) {
+          runStatus = 'stopped'
+          finalReply = settleReply(reply, 'stopped', Date.now())
+        } else {
+          // 汇总失败时保留成员卡片：成员的回答是这一轮唯一的产出，不能跟着一起消失
+          runStatus = 'failed'
+          finalReply = settleReply(reply, 'error', Date.now(), toReplyError(error))
+        }
+        publish()
+      }
+    }
+    updateReply(sessionId, finalReply)
+  } catch (error) {
+    // 附件补齐失败等整体性错误：回复按上传失败收尾
+    runStatus = controller.signal.aborted ? 'stopped' : 'failed'
+    publish()
+    updateReply(
+      sessionId,
+      controller.signal.aborted
+        ? settleReply(reply, 'stopped', Date.now())
+        : settleReply(reply, 'error', Date.now(), {
+            kind: 'upload',
+            message: '',
+            localMessage: describeUploadError(error),
+            retryable: isRetryableApiError(error),
+          })
+    )
+  } finally {
+    // 只清理本次运行的刷新帧；卡片面板的关闭由会话自己决定（成功汇总后才关）
+    cancelAnimationFrame(frame)
+    titleRequests.delete(controller)
+    set((state) => ({
+      streaming: Object.fromEntries(
+        Object.entries(state.streaming).filter(([id]) => id !== sessionId)
+      ),
+    }))
+    persist(sessionId)
+  }
+}
+
 /**
  * 请求并消费流：先补齐附件的 serverId，再发请求；流式增量按动画帧刷新内存，完成、失败或停止后落盘。
  * 补传失败时回复记为 upload 错误，可重试。
@@ -994,6 +1353,12 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
     titleRequests.add(controller)
   }
   set((state) => ({ streaming: { ...state.streaming, [sessionId]: controller } }))
+  /**
+   * 回复属于发起它的那个厂商：蜂群汇总是主导模型的回复，切换过厂商的旧回复也是如此。
+   * 重新生成 / 续写 / 重传都必须发回原厂商，否则会把别家的模型 id 发给当前厂商。
+   */
+  const providerId = initial.providerId ?? useSettings.getState().providerId
+  const readApiKey = () => useSettings.getState().apiKeys[providerId] ?? ''
   let reply = initial
   let frame = 0
   const flush = () => {
@@ -1009,7 +1374,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       let preparing = true
       let receivedContent = false
       try {
-        const prepared = await prepareFiles(sessionId, request, controller.signal)
+        const prepared = await prepareRequest(sessionId, request, controller.signal, providerId)
         preparing = false
         // 附件就绪后获取本轮信息；续写沿用原回答快照，重新生成的快照独立保存。
         const latestReminder = prepared.prefix
@@ -1026,9 +1391,13 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           latestReminder
         )
         const events = streamMessage(
-          useSettings.getState().apiKey ?? '',
+          readApiKey(),
           {
-            model: initial.model ?? currentModel(),
+            model:
+              initial.model ??
+              (providerId === useSettings.getState().providerId
+                ? currentModel()
+                : getProvider(providerId).defaultModel),
             system: SYSTEM_PROMPT,
             messages,
             thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
@@ -1037,7 +1406,8 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
             effort: useSettings.getState().effort,
             ...(titleRequests.has(controller) ? { title: { enabled: true } } : {}),
           },
-          controller.signal
+          controller.signal,
+          providerId
         )
         const blockIndexes = new Map<number, number>()
         for await (const event of events) {

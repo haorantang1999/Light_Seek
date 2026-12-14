@@ -129,13 +129,20 @@ export type ToolUseBlock = { type: 'tool_use'; id: string; name: string; input: 
 export type TextBlockParam = { type: 'text'; text: string }
 
 /**
- * 文件块：引用经 Files API 上传的文件，图片用 image、其余用 document；
+ * 文件块：引用经 Files API 上传的文件（图片用 image、其余用 document），
+ * 或直接内联 base64（不支持 Files API 的厂商）。
  * 图片请求需带 anthropic-beta: files-api-2025-04-14；扩展模式不支持 document，返回 400。
  */
 export type FileBlockParam = {
   type: 'image' | 'document'
-  source: { type: 'file'; file_id: string }
+  source: { type: 'file'; file_id: string } | { type: 'base64'; media_type: string; data: string }
 }
+
+/** 内联附件数据：图片与 PDF 为 base64，文本为抽取出的正文 */
+export type InlineData =
+  | { kind: 'image'; mediaType: string; data: string }
+  | { kind: 'document'; mediaType: string; data: string }
+  | { kind: 'text'; text: string }
 
 /** 接口接受的调用块；历史只回传 kind 为 read_link 的调用 */
 export type ServerToolUseBlockParam = Pick<

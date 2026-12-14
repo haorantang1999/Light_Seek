@@ -984,3 +984,28 @@ export const ACCEPT_FILE_EXTS: string[] = [
   'epub',
   'mobi',
 ]
+
+/** 内联图片支持的媒体类型：两条通道（Anthropic 兼容与 OpenAI 兼容）都认这四种 */
+export const INLINE_IMAGE_TYPES: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+}
+
+/**
+ * 内联时按纯文本读取的扩展名（常见文本与代码）。
+ * 其余非图片、非 PDF 的类型（Office、epub、矢量图等）不支持内联，只能走 Files API。
+ */
+export const INLINE_TEXT_EXTS = new Set([
+  'txt', 'md', 'markdown', 'mkd', 'rst', 'adoc', 'asciidoc', 'textile', 'org',
+  'csv', 'tsv', 'json', 'json5', 'jsonl', 'yaml', 'yml', 'toml', 'ini', 'conf', 'cfg', 'properties', 'env',
+  'log', 'diff', 'patch', 'sql', 'graphql', 'proto', 'thrift',
+  'html', 'htm', 'xml', 'css', 'scss', 'sass', 'less', 'vue', 'svelte',
+  'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts',
+  'py', 'pyi', 'rb', 'go', 'rs', 'java', 'kt', 'kts', 'swift', 'dart', 'lua', 'r', 'jl', 'm', 'scala',
+  'c', 'h', 'cpp', 'hpp', 'cc', 'cxx', 'hh', 'cs', 'php', 'pl', 'pm', 'ex', 'exs', 'erl', 'hs', 'clj',
+  'sh', 'bash', 'zsh', 'fish', 'bat', 'cmd', 'ps1', 'psm1',
+  'gradle', 'makefile', 'mk', 'cmake', 'dockerfile', 'gitignore', 'gitattributes',
+])

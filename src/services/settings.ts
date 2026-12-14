@@ -1,12 +1,11 @@
 import { create } from 'zustand'
 import {
-  ALL_MODEL_GROUPS,
   DEFAULT_PROVIDER_ID,
   getProvider,
-  inferModelGroup,
   type Effort,
   type FetchedModel,
 } from '../config/providers.js'
+import type { SwarmMember } from './chat/swarm.js'
 import type { TtsVoice } from './api/speech.js'
 import { normalizeLocation, type UserLocation } from './location.js'
 
@@ -40,12 +39,18 @@ type Settings = {
   providerId: string
   /** 当前模型；null 表示沿用提供方的 defaultModel */
   model: string | null
-  /** 模型厂商分组筛选；ALL_MODEL_GROUPS 表示不筛选 */
-  modelGroup: string
   /** 思考强度档位 */
   effort: Effort
   /** 各提供方通过「一键获取模型」拉到的模型，与预置列表合并后供聊天框选择 */
   fetchedModels: Record<string, FetchedModel[]>
+  /** 蜂群模式开关：发送时走多成员并行 + 汇总 */
+  swarm: boolean
+  /** 蜂群成员阵容（厂商 + 模型）；跨轮复用，空表示还没选过 */
+  swarmMembers: SwarmMember[]
+  /** 蜂群主导（汇总）模型；null 表示尚未选择 */
+  swarmManagerModel: string | null
+  /** 蜂群汇总模型所属厂商；null 表示沿用当前厂商 */
+  swarmManagerProvider: string | null
 }
 
 const KEYS = {
@@ -61,9 +66,12 @@ const KEYS = {
   siderCollapsed: 'chat-demo:sider-collapsed',
   providerId: 'chat-demo:provider',
   model: 'chat-demo:model',
-  modelGroup: 'chat-demo:model-group',
   effort: 'chat-demo:effort',
   fetchedModels: 'chat-demo:fetched-models',
+  swarm: 'chat-demo:swarm',
+  swarmManagerModel: 'chat-demo:swarm-manager-model',
+  swarmMembers: 'chat-demo:swarm-members',
+  swarmManagerProvider: 'chat-demo:swarm-manager-provider',
 } as const
 
 const read = (key: string) => {
@@ -160,7 +168,7 @@ const initialTtsVoice = (): TtsVoice => (read(KEYS.ttsVoice) === 'tide' ? 'tide'
 
 /**
  * 读取各提供方拉取到的模型列表；结构不合法时按空处理。
- * 兼容旧版只存 id 的字符串数组，分组按 id 前缀补齐。
+ * 兼容旧版只存 id 的字符串数组，以及旧版带 group 字段的对象（group 已废弃，直接丢弃）。
  */
 const initialFetchedModels = (): Record<string, FetchedModel[]> => {
   try {
@@ -175,21 +183,11 @@ const initialFetchedModels = (): Record<string, FetchedModel[]> => {
       }
       const models = value.flatMap((item): FetchedModel[] => {
         if (typeof item === 'string' && item.trim()) {
-          return [{ id: item.trim(), group: inferModelGroup(item.trim()) }]
+          return [{ id: item.trim() }]
         }
         if (item && typeof item === 'object') {
-          const { id: modelId, group } = item as { id?: unknown; group?: unknown }
-          if (typeof modelId === 'string' && modelId.trim()) {
-            return [
-              {
-                id: modelId.trim(),
-                group:
-                  typeof group === 'string' && group.trim()
-                    ? group.trim()
-                    : inferModelGroup(modelId.trim()),
-              },
-            ]
-          }
+          const { id: modelId } = item as { id?: unknown }
+          return typeof modelId === 'string' && modelId.trim() ? [{ id: modelId.trim() }] : []
         }
         return []
       })
@@ -203,21 +201,35 @@ const initialFetchedModels = (): Record<string, FetchedModel[]> => {
   }
 }
 
+/** 读取记住的蜂群成员阵容；结构不合法时按空处理 */
+const initialSwarmMembers = (): SwarmMember[] => {
+  try {
+    const parsed: unknown = JSON.parse(read(KEYS.swarmMembers) ?? 'null')
+    if (!Array.isArray(parsed)) {
+      return []
+    }
+    return parsed.flatMap((item): SwarmMember[] => {
+      const { providerId, model } = (item ?? {}) as { providerId?: unknown; model?: unknown }
+      return typeof providerId === 'string' && typeof model === 'string' && providerId && model
+        ? [{ providerId, model }]
+        : []
+    })
+  } catch {
+    return []
+  }
+}
+
 /** 某提供方当前可选的模型：预置在前（带中文标签），拉取到的补在后（id 即标签），重合的只留预置 */
 const allModelOptions = (
   providerId: string,
   fetched: Record<string, FetchedModel[]>
-): { value: string; label: string; group: string }[] => {
+): { value: string; label: string }[] => {
   const provider = getProvider(providerId)
-  const preset = provider.models.map((item) => ({
-    value: item.id,
-    label: item.label,
-    group: provider.label,
-  }))
+  const preset = provider.models.map((item) => ({ value: item.id, label: item.label }))
   const known = new Set(preset.map((item) => item.value))
   const extra = (fetched[provider.id] ?? [])
     .filter((item) => !known.has(item.id))
-    .map((item) => ({ value: item.id, label: item.id, group: item.group }))
+    .map((item) => ({ value: item.id, label: item.id }))
   return [...preset, ...extra]
 }
 
@@ -225,15 +237,12 @@ export const useSettings = create<Settings>(() => {
   const apiKeys = initialApiKeys()
   const providerId = initialProviderId()
   const fetchedModels = initialFetchedModels()
-  const modelGroup = read(KEYS.modelGroup) ?? ALL_MODEL_GROUPS
-  // 存量的模型可能已不在当前分组里（如重新拉取过模型），回落到该分组第一个，避免下拉显示占位符
-  const visible = allModelOptions(providerId, fetchedModels).filter(
-    (item) => modelGroup === ALL_MODEL_GROUPS || item.group === modelGroup
-  )
+  // 存量的模型可能已不在该厂商的列表里（如重新拉取过模型），回落到第一个，避免下拉显示占位符
+  const options = allModelOptions(providerId, fetchedModels)
   const savedModel = read(KEYS.model)
-  const model = visible.some((item) => item.value === savedModel)
+  const model = options.some((item) => item.value === savedModel)
     ? savedModel
-    : (visible[0]?.value ?? null)
+    : (options[0]?.value ?? null)
   return {
     apiKeys,
     apiKey: apiKeys[providerId] ?? null,
@@ -247,9 +256,12 @@ export const useSettings = create<Settings>(() => {
     siderCollapsed: read(KEYS.siderCollapsed) === 'true',
     providerId,
     model,
-    modelGroup,
     effort: initialEffort(),
     fetchedModels,
+    swarm: read(KEYS.swarm) === 'true',
+    swarmMembers: initialSwarmMembers(),
+    swarmManagerModel: read(KEYS.swarmManagerModel),
+    swarmManagerProvider: read(KEYS.swarmManagerProvider),
   }
 })
 
@@ -274,34 +286,27 @@ export const setAccent = (accent: Accent) => {
   useSettings.setState({ accent })
 }
 
-/** 切换提供方：清空模型与分组筛选，并切换到该厂商自己的 API Key */
+/** 切换提供方：清空模型选择，并切换到该厂商自己的 API Key */
 export const setProviderId = (providerId: string) => {
   const next = getProvider(providerId).id
   const { apiKeys } = useSettings.getState()
   write(KEYS.providerId, next)
   write(KEYS.model, null)
-  write(KEYS.modelGroup, null)
+  // 蜂群汇总模型属于上一家厂商，换厂商后必须重新选择
+  write(KEYS.swarmManagerModel, null)
+  write(KEYS.swarmManagerProvider, null)
   useSettings.setState({
     providerId: next,
     model: null,
-    modelGroup: ALL_MODEL_GROUPS,
     apiKey: apiKeys[next] ?? null,
+    swarmManagerModel: null,
+    swarmManagerProvider: null,
   })
 }
 
 export const setModel = (model: string | null) => {
   write(KEYS.model, model)
   useSettings.setState({ model })
-}
-
-/** 切换厂商分组；当前模型不在新分组里时落到该分组第一个模型 */
-export const setModelGroup = (modelGroup: string) => {
-  const { providerId, model } = useSettings.getState()
-  const options = modelOptions(providerId, modelGroup)
-  const next = options.some((option) => option.value === model) ? model : (options[0]?.value ?? null)
-  write(KEYS.modelGroup, modelGroup)
-  write(KEYS.model, next)
-  useSettings.setState({ modelGroup, model: next })
 }
 
 export const setEffort = (effort: Effort) => {
@@ -314,10 +319,10 @@ export const setEffort = (effort: Effort) => {
  * 传空数组表示清除该提供方的拉取结果，回落到预置列表。
  */
 export const setFetchedModels = (providerId: string, models: FetchedModel[]) => {
-  const { fetchedModels } = useSettings.getState()
+  const { fetchedModels, model } = useSettings.getState()
   const seen = new Set<string>()
-  const unique = models.filter((model) => {
-    const id = model.id.trim()
+  const unique = models.filter((item) => {
+    const id = item.id.trim()
     if (!id || seen.has(id)) {
       return false
     }
@@ -330,34 +335,22 @@ export const setFetchedModels = (providerId: string, models: FetchedModel[]) => 
   }
   const next = Object.fromEntries(entries)
   write(KEYS.fetchedModels, JSON.stringify(next))
-  useSettings.setState({ fetchedModels: next })
+  // 重新拉取后当前模型可能已不在列表里，落到该厂商的第一个模型
+  const options = allModelOptions(providerId, next)
+  const nextModel = options.some((item) => item.value === model)
+    ? model
+    : (options[0]?.value ?? null)
+  if (nextModel !== model) {
+    write(KEYS.model, nextModel)
+  }
+  useSettings.setState({ fetchedModels: next, model: nextModel })
 }
 
-/**
- * 聊天框可选的模型；group 为 ALL_MODEL_GROUPS 时不筛选，否则只留该厂商分组的模型。
- */
+/** 聊天框可选的模型：当前厂商的预置模型 + 该厂商拉取到的模型 */
 export const modelOptions = (
   providerId: string,
-  group = ALL_MODEL_GROUPS,
   fetched = useSettings.getState().fetchedModels
-): { value: string; label: string }[] =>
-  allModelOptions(providerId, fetched)
-    .filter((item) => group === ALL_MODEL_GROUPS || item.group === group)
-    .map(({ value, label }) => ({ value, label }))
-
-/** 可选的厂商分组：预置与拉取结果里出现过的分组，按模型数量从多到少 */
-export const modelGroups = (
-  providerId: string,
-  fetched = useSettings.getState().fetchedModels
-): string[] => {
-  const counts = new Map<string, number>()
-  for (const item of allModelOptions(providerId, fetched)) {
-    counts.set(item.group, (counts.get(item.group) ?? 0) + 1)
-  }
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([group]) => group)
-}
+): { value: string; label: string }[] => allModelOptions(providerId, fetched)
 
 export const setTtsVoice = (ttsVoice: TtsVoice) => {
   write(KEYS.ttsVoice, ttsVoice)
@@ -389,4 +382,34 @@ export const setSearch = (search: boolean) => {
 export const setSiderCollapsed = (siderCollapsed: boolean) => {
   write(KEYS.siderCollapsed, String(siderCollapsed))
   useSettings.setState({ siderCollapsed })
+}
+
+/**
+ * 模型是否支持图片 / PDF 输入。缺省（未标注能力的预置模型与拉取到的模型）按支持处理，
+ * 只有明确标注 vision: false 的模型会在发送前拦截图片与 PDF。
+ * providerId 用于蜂群成员跨厂商时按该厂商的模型表判断。
+ */
+export const modelSupportsVision = (modelId?: string, providerId?: string): boolean => {
+  const state = useSettings.getState()
+  const provider = getProvider(providerId ?? state.providerId)
+  const id = modelId ?? state.model ?? provider.defaultModel
+  return provider.models.find((item) => item.id === id)?.vision !== false
+}
+
+export const setSwarm = (swarm: boolean) => {
+  write(KEYS.swarm, String(swarm))
+  useSettings.setState({ swarm })
+}
+
+/** 记住蜂群成员阵容，下一次打开弹窗时默认带上 */
+export const setSwarmMembers = (swarmMembers: SwarmMember[]) => {
+  write(KEYS.swarmMembers, JSON.stringify(swarmMembers))
+  useSettings.setState({ swarmMembers })
+}
+
+/** 记住蜂群主导模型及其厂商；传 null 表示清除，之后发送前需要重新选择 */
+export const setSwarmManagerModel = (swarmManagerModel: string | null, providerId?: string) => {
+  write(KEYS.swarmManagerModel, swarmManagerModel)
+  write(KEYS.swarmManagerProvider, swarmManagerModel ? (providerId ?? null) : null)
+  useSettings.setState({ swarmManagerModel, swarmManagerProvider: providerId ?? null })
 }

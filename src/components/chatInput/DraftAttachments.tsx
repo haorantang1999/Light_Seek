@@ -14,10 +14,13 @@ const UPLOADING: UploadTask = { status: 'uploading' }
 /** 列表只随草稿附件变化更新；每张卡片独立订阅自己的上传状态。 */
 export const DraftAttachments = memo(function DraftAttachments({
   items,
+  inline = false,
   onRetry,
   onRemove,
 }: {
   items: DraftAttachment[]
+  /** 内联模式没有上传任务：附件视为就绪，失败与重试入口都不出现 */
+  inline?: boolean
   onRetry: (id: string) => void
   onRemove: (id: string) => void
 }) {
@@ -30,6 +33,7 @@ export const DraftAttachments = memo(function DraftAttachments({
         <AttachmentItem
           key={item.id}
           item={item}
+          inline={inline}
           onRetry={() => onRetry(item.id)}
           onRemove={() => onRemove(item.id)}
         />
@@ -41,20 +45,23 @@ export const DraftAttachments = memo(function DraftAttachments({
 /** 输入框里的文件：图片显示缩略图，其余显示文件卡片 */
 const AttachmentItem = ({
   item,
+  inline,
   onRetry,
   onRemove,
 }: {
   item: DraftAttachment
+  inline: boolean
   onRetry: () => void
   onRemove: () => void
 }) => {
   const t = useTranslate()
   const { image, url, link } = useFileView(item.file, item.file.name)
-  const task = useUploads((state) => state.tasks[item.id] ?? UPLOADING)
-  const status = task.status
-  const error = task.status === 'error' ? t(task.error.key, task.error.params) : undefined
+  const task = useUploads((state) => state.tasks[item.id])
+  const status = inline ? 'done' : (task?.status ?? UPLOADING.status)
+  const error =
+    !inline && task?.status === 'error' ? t(task.error.key, task.error.params) : undefined
   // 过大、格式不支持等重试无效的失败只提示原因，需删除后再发送
-  const retry = task.status === 'error' && task.retryable ? onRetry : undefined
+  const retry = !inline && task?.status === 'error' && task.retryable ? onRetry : undefined
   const failed = status === 'error'
   const retryLabel = t('uploadRetry', { message: error ?? t('uploadFileStatusFailed') })
   // 「上传失败」只显示重试图标，其余原因写在图片上：可重试时在图标下方，不可重试时贴底

@@ -8,8 +8,8 @@
 | --- | --- | --- | --- |
 | [`HANDOVER.md`](./HANDOVER.md) | 接手开发者 | **开发交接文档**：环境、构建、架构、常见任务、验证方法、已知限制、待办、git 状态 | 架构变化、新增踩坑点、待办项状态变化 |
 | [`DOCS.md`](./DOCS.md) | 所有人 | 本文件：文档索引与代码地图 | 新增/删除文档、目录结构调整 |
-| [`CHANGES.md`](./CHANGES.md) | 维护者、审计者 | **变更说明**：相对上游改了什么、为什么改。含跨域两条通道与一键获取模型的完整决策依据 | 每次相对上游的改动 |
-| [`README.zh-CN.md`](./README.zh-CN.md) | 使用者 | 产品说明、安装使用、功能列表、许可证 | 功能面向用户的变化 |
+| [`CHANGES.md`](./CHANGES.md) | 维护者、审计者 | **变更说明**：相对上游改了什么、为什么改。含两批改动的完整决策依据与跨域实测结论 | 每次相对上游的改动 |
+| [`README.zh-CN.md`](./README.zh-CN.md) | 使用者 | 产品说明、安装使用、功能列表、已知限制、许可证 | 功能面向用户的变化 |
 | [`README.md`](./README.md) | 使用者 | 同上（英文） | 与中文版同步 |
 | [`LICENSE`](./LICENSE) | 所有人 | MIT 许可，保留上游 `Copyright (c) 2026 DeepSeek` | **不要改** |
 
@@ -18,58 +18,62 @@
 - **接手开发**：`HANDOVER.md` → `CHANGES.md`（理解为什么这样改）→ `src/config/providers.ts`
 - **只想构建**：`HANDOVER.md` 的「环境与构建」一节
 - **要加厂商**：`HANDOVER.md` 的「加一家新厂商」→ `CHANGES.md` 第七节（跨域实测结论）
-- **排查线上问题**：`HANDOVER.md` 的「已知限制与风险」与「验证限制」
+- **要改蜂群**：`HANDOVER.md` 的「改蜂群」→ `src/services/chat/swarm.ts`
+- **排查线上问题**：`HANDOVER.md` 的「已知限制与风险」与第六节「验证方法」（CDP 远程调试）
 
 ### 项目外的记忆文件
 
-`F:/Automation/Light_Seek/.workbuddy/memory/` 下有两个文件，记录了开发过程中的决策依据与踩坑细节：
+`F:/Automation/Light_Seek/.workbuddy/memory/` 下记录了开发过程中的决策依据与踩坑细节：
 
 | 文件 | 内容 |
 | --- | --- |
 | `MEMORY.md` | 长期项目约定：构建命令、本机环境硬规则、两条通道的跨域结论、验证协议层的可复用方法 |
-| `2026-12-13.md` | 当日工作日志：六轮工作的完整决策依据（环境搭建、桌面化、四项功能、跨域修复、厂商分组、OpenCode Go 调研） |
+| `2026-12-13.md` | 首日工作日志：环境搭建、桌面化、四项功能、跨域修复、厂商分组、OpenCode Go 调研 |
+| `2026-12-14.md` | 次日工作日志：附件全厂商化、蜂群（两次重做）、厂商切换器、分组口径返工、模型过滤、能力裁剪、卡片面板布局修复、交接文档 |
 
-这些是 AI 编码工具的项目记忆，不随仓库提交，但内容与 `CHANGES.md` / `HANDOVER.md` 互为补充——
+这些是 AI 编码工具的项目记忆，**不随仓库提交**（提交时用 `git add -A -- ':!.workbuddy'` 排除），但内容与 `CHANGES.md` / `HANDOVER.md` 互为补充——
 `CHANGES.md` 记「改了什么」，记忆文件记「当时为什么这么判断」。
 
-## 二、过时内容
+## 二、同步状态
 
-### `README.zh-CN.md` / `README.md` 已过时
+四份文档已于 **2026-12-14** 按当前代码同步：
 
-这两个文件写于二开早期，之后功能大幅扩展但未同步。需要更新的点：
-
-| 位置 | 过时内容 | 实际现状 |
-| --- | --- | --- |
-| 「安装与使用」 | 「首次启动后打开『设置 → 数据管理』，填写 DeepSeek API Key」 | API Key 已移到「设置 → 通用设置」，标题随当前厂商变化 |
-| 「功能」列表 | 未提及多厂商、思考强度、厂商分组、一键获取模型、主题色、提示词增强 | 均已完成 |
-| 「接入新厂商」 | 示例只给了 `id` / `label` / `apiOrigin` / `defaultModel` / `enabled` 五个字段 | `ProviderConfig` 现在有 12 个字段（含 `models`、`auth`、`effortField`、`effortMap`、`maxTokens`、`files`、`thinkingToggle`、`deepseekExtensions`、`modelsUrl`、`openai`） |
-| 「接入新厂商」 | 「『模型来源』会只读显示当前生效的提供方」 | 已改为可切换下拉 |
-| 「已知限制」 | 未提及 GLM 模型端点未记载、DeepSeek 模型名待确认、exe 体积 16.6 MB | 见 `HANDOVER.md` 第七节 |
-
-**`CHANGES.md` 与 `HANDOVER.md` 是准确的**，以这两份为准。
+| 文档 | 状态 |
+| --- | --- |
+| `HANDOVER.md` | 已按当前架构重写（含 CDP 调试法、模型级能力裁剪、蜂群链路） |
+| `CHANGES.md` | 已补第二批改动（第九节），并更正了「终端启动会白屏」的误判 |
+| `README.zh-CN.md` / `README.md` | 已按当前功能重写（五家厂商、附件、蜂群、已知限制） |
+| `DOCS.md` | 本文件，代码地图与键名已更新 |
 
 ## 三、代码地图
 
 ```
 Light_Seek/
 ├── src/
-│   ├── config/providers.ts        ★ 多厂商配置的唯一来源（加厂商只改这里）
+│   ├── config/providers.ts        ★ 多厂商配置与模型能力的唯一来源（加厂商、标能力只改这里）
 │   ├── services/
 │   │   ├── api/
-│   │   │   ├── client.ts          ★ 协议适配层：通道选择、请求体转换、OpenAI↔Anthropic 事件翻译
+│   │   │   ├── client.ts          ★ 协议适配层：通道选择、请求体转换、按模型裁剪参数、OpenAI↔Anthropic 翻译
 │   │   │   ├── types.ts           Anthropic 协议类型（上游定义，勿动）
 │   │   │   ├── parseEvent.ts      Anthropic 事件校验（上游，勿动）
 │   │   │   ├── sse.ts             SSE 解码器，协议无关可复用
 │   │   │   └── errors.ts          错误分类
 │   │   ├── chat/
-│   │   │   ├── store.ts           会话与流式消费（只认 Anthropic 事件，勿动）
-│   │   │   ├── reply.ts           事件合并与历史消息构造（勿动）
-│   │   │   └── db.ts              IndexedDB 存储（勿动）
-│   │   ├── settings.ts            本机设置：Key（按厂商）、provider、model、modelGroup、effort、主题
+│   │   │   ├── store.ts           会话与流式消费 + 蜂群编排 runSwarm
+│   │   │   ├── reply.ts           事件合并与历史消息构造
+│   │   │   ├── drafts.ts          草稿与发送前准备（Files API / 内联两条路径）
+│   │   │   ├── swarm.ts           ★ 蜂群：成员/阵容类型、汇总提示词与输入
+│   │   │   ├── swarmState.ts      ★ 蜂群：阵容弹窗开关 + 成员卡片运行状态
+│   │   │   ├── exportMarkdown.ts  一键下载 Markdown
+│   │   │   └── db.ts              IndexedDB 存储（上游，勿动）
+│   │   ├── attachments.ts         附件上传与内联数据
+│   │   ├── uploadExts.ts          附件类型与内联体积上限
+│   │   ├── settings.ts            本机设置：Key（按厂商）、provider、model、effort、主题、蜂群阵容
 │   │   └── promptEnhance.ts       提示词增强（隔离上下文的单次请求）
 │   ├── components/
-│   │   ├── chatInput/             聊天框：模型/厂商分组/思考强度/开关/增强按钮
-│   │   ├── settings/              设置页：Provider 选择、API Key、一键获取模型、主题色
+│   │   ├── chatInput/             聊天框（模型/厂商/思考强度/开关/增强）+ 附件列表 + 蜂群阵容弹窗
+│   │   ├── messages/              消息渲染 + 蜂群卡片面板 SwarmCards
+│   │   ├── settings/              设置页：厂商选择、API Key、一键获取模型、主题色
 │   │   └── base/                  基础组件（Select、Button、icons 等）
 │   ├── app/theme.css              主题变量，末尾是 7 套主题色预设
 │   └── i18n/                      中英文文案（zh.ts / en.ts，键名必须成对）
@@ -81,7 +85,7 @@ Light_Seek/
 ├── HANDOVER.md                    开发交接文档
 ├── DOCS.md                        本文件
 ├── CHANGES.md                     变更说明
-└── README.md / README.zh-CN.md    产品说明（已过时，见上）
+└── README.md / README.zh-CN.md    产品说明
 ```
 
 ★ 标记的是二开的主要改动点。
@@ -90,17 +94,26 @@ Light_Seek/
 
 | 想改什么 | 改哪里 | 不要碰 |
 | --- | --- | --- |
-| 加厂商 / 改模型 | `src/config/providers.ts` | 聊天组件 |
-| 改协议行为 | `src/services/api/client.ts` | `store.ts`、`reply.ts` |
+| 加厂商 / 改模型 / 标模型能力 | `src/config/providers.ts` | 聊天组件 |
+| 改协议行为 / 按模型裁剪参数 | `src/services/api/client.ts` | `store.ts`、`reply.ts` 的事件消费 |
 | 走 Rust 侧的新域名 | `src-tauri/capabilities/default.json` | — |
+| 附件路径（Files API / 内联） | `attachments.ts`、`uploadExts.ts`、`drafts.ts` | — |
+| 蜂群（成员、汇总、卡片） | `swarm.ts`、`swarmState.ts`、`store.ts` 的 `runSwarm`、两个蜂群组件 | — |
 | 界面文案 | `src/i18n/zh.ts` + `en.ts`（键名成对） | — |
 | 主题色 | `src/app/theme.css` + `settings.ts` + `SettingsDialog.tsx` | 中性色变量 |
 
-**上游代码尽量不动**：`src/services/api/{types,parseEvent,sse}.ts` 与 `src/services/chat/**`
+**上游代码尽量不动**：`src/services/api/{types,parseEvent,sse}.ts` 与 `src/services/chat/db.ts`
 是上游的协议与存储实现，二开只在其外围加适配层。这条原则让上游升级时的冲突面最小。
 
 ### 不可改的键名
 
 localStorage / IndexedDB 的 `chat-demo` 前缀键名**不可改**，否则既有用户数据失效。
-二开新增的键沿用该前缀（`chat-demo:api-keys`、`chat-demo:provider`、`chat-demo:model-group` 等），
-并对旧格式做了读取兼容（如单 Key → 按厂商存储、字符串数组 → 带分组的模型数组）。
+二开新增的键沿用该前缀，并对旧格式做了读取兼容（如单 Key → 按厂商存储、旧的带 `group` 字段的模型数组 → 只取 id）。
+
+| 键 | 内容 |
+| --- | --- |
+| `chat-demo:api-keys` | 各厂商 API Key |
+| `chat-demo:provider` / `chat-demo:model` / `chat-demo:effort` | 当前厂商、模型、思考强度 |
+| `chat-demo:fetched-models` | 各厂商拉取到的模型（只存 id） |
+| `chat-demo:swarm` / `chat-demo:swarm-members` / `chat-demo:swarm-manager-model` / `chat-demo:swarm-manager-provider` | 蜂群开关、成员阵容、主导模型及其厂商 |
+| `chat-demo:model-group` | **已废弃**：分组概念已删除，读取时忽略，不再写入 |

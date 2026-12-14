@@ -378,3 +378,56 @@
   color: var(--dsw-alias-label-secondary);
   font-size: 14px;
 }
+
+/*
+ * 蜂群成员卡片里的 Markdown：卡片是窄容器，标题按正文比例收敛，
+ * 否则 h1/h2 会把卡片撑爆、并在卡片里留下大片空白。
+ */
+.ds-swarm-card-markdown {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.ds-swarm-card-markdown h1,
+.ds-swarm-card-markdown h2,
+.ds-swarm-card-markdown h3,
+.ds-swarm-card-markdown h4,
+.ds-swarm-card-markdown h5,
+.ds-swarm-card-markdown h6 {
+  margin: 10px 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.ds-swarm-card-markdown > *:first-child {
+  margin-top: 0;
+}
+
+.ds-swarm-card-markdown > *:last-child {
+  margin-bottom: 0;
+}
+
+.ds-swarm-card-markdown ul,
+.ds-swarm-card-markdown ol {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+
+.ds-swarm-card-markdown li::marker {
+  line-height: 1.6;
+}
+
+.ds-swarm-card-markdown li:not(:first-child) {
+  margin-top: 2px;
+}
+
+.ds-swarm-card-markdown blockquote {
+  margin: 8px 0;
+  padding-left: 10px;
+}
+
+.ds-swarm-card-markdown pre {
+  max-width: 100%;
+  overflow-x: auto;
+}

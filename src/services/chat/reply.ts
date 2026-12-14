@@ -17,19 +17,32 @@ import type {
 
 /**
  * 文件按 Files API 的 file_id（附件的 serverId）引用：图片用 image 块，其余用 document 块。
- * 发送前 streamReply 会先补齐 serverId；仍为 null 的是本地没有原件的附件，不进入请求。
+ * 不支持 Files API 的厂商走内联：图片与 PDF 用 base64 块，文本文件抽取正文后作为文本块。
+ * 两者都没有的附件（本地没有原件的导入附件）不进入请求。
  */
-const toFileBlocks = (files: FileAttachment[]): FileBlockParam[] =>
-  files.flatMap(({ serverId, isImage }) =>
-    serverId
-      ? [
-          {
-            type: isImage ? 'image' : 'document',
-            source: { type: 'file', file_id: serverId },
-          },
-        ]
-      : []
-  )
+export const toFileBlocks = (files: FileAttachment[]): (FileBlockParam | TextBlockParam)[] =>
+  files.flatMap((file): (FileBlockParam | TextBlockParam)[] => {
+    if (file.serverId) {
+      const block: FileBlockParam = {
+        type: file.isImage ? 'image' : 'document',
+        source: { type: 'file', file_id: file.serverId },
+      }
+      return [block]
+    }
+    const inline = file.inline
+    if (!inline) {
+      return []
+    }
+    if (inline.kind === 'text') {
+      const block: TextBlockParam = { type: 'text', text: `【附件：${file.name}】\n${inline.text}` }
+      return [block]
+    }
+    const block: FileBlockParam = {
+      type: inline.kind,
+      source: { type: 'base64', media_type: inline.mediaType, data: inline.data },
+    }
+    return [block]
+  })
 
 const toReplyBlock = (block: OutputBlockStart, now: number): ReplyBlock | null => {
   switch (block.type) {
@@ -202,7 +215,7 @@ const isUsableReply = (message: Message): message is AssistantMessage =>
   getReplyText(message) !== ''
 
 /** 有文件时用内容块数组：先文件后文本，文件按 Files API 的 file_id 引用 */
-const toUserParam = ({ content, files }: UserMessage): MessageParam => {
+const toUserParam = ({ content, files }: UserMessage): Extract<MessageParam, { role: 'user' }> => {
   const blocks = toFileBlocks(files)
   return blocks.length === 0
     ? { role: 'user', content }
@@ -305,7 +318,8 @@ export const toRequestMessages = (
   question: UserMessage,
   prefix?: AssistantMessage,
   thinking = prefix?.thinking ?? false,
-  latestReminder?: string
+  latestReminder?: string,
+  preamble?: string
 ): MessageParam[] => {
   const messages: MessageParam[] = []
   let previousReminder: string | undefined
@@ -325,7 +339,19 @@ export const toRequestMessages = (
     messages.push(toUserParam(user), toAssistantParam(reply))
   }
   appendReminder(latestReminder)
-  messages.push(toUserParam(question))
+  const current = toUserParam(question)
+  // preamble（如蜂群共享黑板）前置到本轮提问，附件块保持在文本之后
+  messages.push(
+    preamble
+      ? {
+          role: 'user',
+          content:
+            typeof current.content === 'string'
+              ? `${preamble}\n\n${current.content}`
+              : [{ type: 'text', text: preamble }, ...current.content],
+        }
+      : current
+  )
   if (prefix?.prefix) {
     const assistant = toAssistantParam(prefix, true, thinking)
     // 没有非空白正文或有效思考时直接重发原问题，避免服务端拒绝空 Prefill。

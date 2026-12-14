@@ -56,16 +56,17 @@ const upload = (attachment: DraftAttachment, apiKey: string) => {
   ).catch(() => {})
 }
 
-/** 整批校验通过后才加入草稿并开始上传。 */
+/** 整批校验通过后才加入草稿并开始上传；inline 时只校验、不上传（发送时读本地原件内联）。 */
 export const addDraftFiles = (
   sessionId: string | null,
   files: File[],
-  apiKey: string
+  apiKey: string,
+  inline = false
 ): TranslationMessage | null => {
   if (files.length === 0) {
     return null
   }
-  const error = validateFiles(files, getDraft(sessionId).attachments.length)
+  const error = validateFiles(files, getDraft(sessionId).attachments.length, inline)
   if (error) {
     return error
   }
@@ -77,7 +78,9 @@ export const addDraftFiles = (
     })
   )
   updateDraft(sessionId, (draft) => ({ ...draft, attachments: [...draft.attachments, ...added] }))
-  added.forEach((attachment) => upload(attachment, apiKey))
+  if (!inline) {
+    added.forEach((attachment) => upload(attachment, apiKey))
+  }
   return null
 }
 
@@ -92,14 +95,33 @@ export const retryDraftAttachment = (
   }
 }
 
-/** 发送按钮和实际提交共用规则：有内容，且全部附件已上传成功。 */
-export const prepareDraftMessage = (draft: Draft, tasks: Record<string, UploadTask>) => {
+/**
+ * 发送按钮和实际提交共用规则：有内容，且全部附件已上传成功。
+ * inline（厂商不支持 Files API）时附件不上传，发送时直接读本地原件内联。
+ */
+export const prepareDraftMessage = (
+  draft: Draft,
+  tasks: Record<string, UploadTask>,
+  inline = false
+) => {
   const text = draft.text.trim()
   if (!text && draft.attachments.length === 0) {
     return null
   }
-  const files: (FileAttachment & { serverId: string; blob: Blob })[] = []
+  const files: (FileAttachment & { blob: Blob })[] = []
   for (const attachment of draft.attachments) {
+    if (inline) {
+      files.push({
+        id: attachment.id,
+        serverId: null,
+        name: attachment.file.name,
+        size: attachment.file.size,
+        isImage: attachment.isImage,
+        mimeType: resolveMimeType(attachment.file),
+        blob: attachment.file,
+      })
+      continue
+    }
     const task = tasks[attachment.id]
     if (task?.status !== 'done' || !task.serverId) {
       return null

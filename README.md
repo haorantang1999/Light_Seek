@@ -2,25 +2,31 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A Windows desktop AI chat app that opens straight into a conversation. DeepSeek is the first model provider; other providers can be added through the provider config.
+A Windows desktop AI chat app that opens straight into a conversation. It supports five providers — DeepSeek, MiniMax, Kimi, Qwen and GLM — switchable right in the chat box.
 
 > This project is a derivative of [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo) (MIT License).
-> The chat UI, streaming logic, Markdown rendering, and session storage are kept intact. Only a Tauri desktop shell, branding, and a provider config file were added.
+> The chat UI, streaming logic, Markdown rendering, and session storage are kept intact. A Tauri desktop shell, a multi-provider adapter layer, and a set of features were added.
 
 ## Install and use
 
 Double-click `Light_Seek.exe` (or the installer). No installation and no backend service are required.
 
-1. On first launch, open Settings → Data and enter your DeepSeek API key.
-2. Save it and start chatting. The API key and settings stay on your machine; conversations are stored in local IndexedDB.
+1. On first launch, open Settings → General and enter the API key for the current provider (one key per provider).
+2. Switch providers with the "Model vendor" dropdown in the chat box, pick a model with the "Model" dropdown, and choose a thinking effort.
+3. Save it and start chatting. The API key and settings stay on your machine; conversations are stored in local IndexedDB.
 
 ## Features
 
+- **Five providers**: DeepSeek / MiniMax / Kimi / Qwen / GLM, switchable in the chat box; API keys are stored per provider.
+- **Models**: Settings → "Fetch models" pulls the official model list and automatically filters out non-chat models (speech, image, embedding, and so on).
+- **Thinking effort**: four levels — low / medium / high / max.
+- **Attachments**: paste, drag and drop, or upload images, PDFs and text files. DeepSeek uses the Files API; other providers send attachments inline (images up to 5 MB, PDFs up to 10 MB, text up to 1 MB).
+- **Swarm mode**: the same prompt goes to 2–6 models you pick (across providers), each giving a full answer shown in live cards, and a manager model synthesizes at the end.
 - Multiple conversations with automatic titles, renaming, and deletion; edit prompts, regenerate replies, and switch between message branches.
 - Streaming replies, deep thinking, smart search, link reading, and source citations; stop generation or continue eligible replies.
-- Upload, paste, or drag and drop attachments; use voice input and read replies aloud.
-- Markdown, syntax highlighting, KaTeX math, and Mermaid diagrams.
-- Simplified Chinese and English, light and dark themes.
+- One-click Markdown download (a single reply / the current branch / the whole conversation).
+- Prompt enhancement; voice input and read-aloud (voice is DeepSeek only).
+- Markdown, syntax highlighting, KaTeX math, and Mermaid diagrams; Simplified Chinese and English, light and dark themes, and 7 accent colors.
 
 ## Development and build
 
@@ -47,9 +53,11 @@ Artifacts:
 - Executable: `src-tauri/target/release/Light_Seek.exe`
 - Installers: `src-tauri/target/release/bundle/`
 
+Build details, pitfalls, and verification methods are documented in [`HANDOVER.md`](./HANDOVER.md).
+
 ## Adding a provider
 
-[`src/config/providers.ts`](./src/config/providers.ts) is the single source of the API origin and default model:
+[`src/config/providers.ts`](./src/config/providers.ts) is the single source of the API origin, default model, and provider capabilities:
 
 ```ts
 export const PROVIDERS: ProviderConfig[] = [
@@ -59,29 +67,43 @@ export const PROVIDERS: ProviderConfig[] = [
     apiOrigin: 'https://api.deepseek.com',
     defaultModel: 'deepseek-flash',
     enabled: true,
+    models: [
+      { id: 'deepseek-flash', label: 'DeepSeek Flash' },
+      { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', serverTools: false },
+    ],
+    auth: 'both',
+    effortField: 'output_config',
+    effortMap: { low: 'low', medium: 'high', high: 'high', max: 'max' },
+    maxTokens: 32768,
+    files: true,              // whether the Files API exists; otherwise attachments are inlined
+    thinkingToggle: true,     // whether the thinking toggle is supported
+    deepseekExtensions: true, // whether DeepSeek extension fields are supported
+    modelsUrl: 'https://api.deepseek.com/models',
   },
-  // Append one entry, for example:
-  // { id: 'openai', label: 'OpenAI-compatible', apiOrigin: 'https://...', defaultModel: '...', enabled: false },
+  // Append one entry
 ]
-
-export const DEFAULT_PROVIDER_ID = 'deepseek'
 ```
 
 Run `pnpm tauri:build` again and the request origin and default model change accordingly. No chat component needs to be touched.
-Settings → General → Model provider shows the active provider (read-only).
+Model-level capabilities are expressed with flags on `ModelConfig`: `vision: false` means images/PDFs are not supported, `serverTools: false` means DeepSeek server tools and title generation are not supported.
 
 ## Known limitations
 
-- **API key stored in plain text**: the API key is currently kept in the WebView's localStorage without encryption.
-  The settings dialog states that the key stays on your machine and is never uploaded. Encrypting it via the system credential manager is planned.
-- **Requires WebView2 Runtime**: included with Windows 10/11. Launching the exe from an AI coding tool's terminal
-  results in a blank window (the tool's sandbox DLL fails WebView2's signature check); double-click the exe instead.
+- **API key stored in plain text**: kept in the WebView's localStorage without encryption. The settings dialog states that the key stays on your machine. Encrypting it via the system credential manager is planned.
+- **Model vision capability is not annotated**: the `vision` flag is unset for all preset models (treated as supported), so non-multimodal models fail server-side instead of being blocked locally.
+- **Inline attachments are not verified per provider**: whether each provider accepts base64 images/PDFs still needs a real key; inline PDFs are dropped on Qwen's OpenAI channel.
+- **Some models reject some parameters**: e.g. `deepseek-v4-pro` does not support server tools and title generation, and third-party models on Qwen's channel reject `thinking_budget`. These are now trimmed per model; new errors require adding a flag in `providers.ts`.
+- **Swarm members only see the prompt**: no conversation context; member answers are not written to the session and cannot be reviewed after the cards close.
+- **Voice is DeepSeek only**: it relies on DeepSeek's proprietary ASR/TTS endpoints.
+- **Requires WebView2 Runtime**: included with Windows 10/11.
 
 ## Data and storage
 
 Your API key and settings are stored in local localStorage. Conversations and original attachments are stored in local IndexedDB. Sending messages, uploading attachments, and using speech features sends the relevant content to the configured API service.
 
 History import and export in Settings use ZIP archives. After confirmation and successful validation, importing replaces all local conversations and attachments. Exports include conversations and locally available original images, but exclude API keys, settings, and original non-image attachments.
+
+Swarm member answers live only in the cards during a run; they are not written to the session and never appear in exports.
 
 ## License
 

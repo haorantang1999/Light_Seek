@@ -2,7 +2,12 @@
 
 基于 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT License）二次开发，遵循「能不改就不改」。
 
-## 一、业务代码改动（5 个文件）
+本文档记录两批改动：
+
+- **第一批（2026-12-13）**：多厂商适配层、Tauri 外壳、主题色、提示词增强、一键获取模型
+- **第二批（2026-12-14）**：附件全厂商化、蜂群模式、输入框厂商切换器、模型过滤与模型级能力裁剪
+
+## 一、第一批：多厂商适配层（5 个文件）
 
 | 文件 | 改动 | 为什么 |
 | --- | --- | --- |
@@ -14,8 +19,8 @@
 
 新增文件 `src/config/providers.ts`（Provider 配置，不计入改动预算）。
 
-**未改动**：`src/services/api/` 的 SSE 解析、流式与协议类型，`src/services/chat/` 的会话存储、分支与导入导出逻辑，以及全部聊天组件。
-localStorage / IndexedDB 的 `chat-demo` 键名保持原样，避免既有用户数据失效。
+**第一批未改动**：`src/services/api/` 的 SSE 解析、流式与协议类型，`src/services/chat/` 的会话存储、分支与导入导出逻辑，以及全部聊天组件。
+localStorage / IndexedDB 的 `chat-demo` 键名保持原样，避免既有用户数据失效。**第二批改动了其中一部分，见第九节。**
 
 ## 二、外壳与构建
 
@@ -32,7 +37,9 @@ localStorage / IndexedDB 的 `chat-demo` 键名保持原样，避免既有用户
 
 | 文件 | 改动 |
 | --- | --- |
-| `README.md` / `README.zh-CN.md` | 改为 Light_Seek 的产品描述，注明二开来源与 MIT 许可，新增已知限制 |
+| `README.md` / `README.zh-CN.md` | 改为 Light_Seek 的产品描述，注明二开来源与 MIT 许可；2026-12-14 按当前功能重写 |
+| `HANDOVER.md` | 开发交接文档；2026-12-14 按当前架构重写，新增 CDP 调试法 |
+| `DOCS.md` | 文档地图与代码地图；2026-12-14 同步 |
 | `LICENSE` | **未改动**，保留原 `Copyright (c) 2026 DeepSeek` |
 
 ## 四、未来加新厂商只需要动哪个文件
@@ -41,27 +48,44 @@ localStorage / IndexedDB 的 `chat-demo` 键名保持原样，避免既有用户
 
 ```ts
 export const PROVIDERS: ProviderConfig[] = [
-  { id: 'deepseek', label: 'DeepSeek', apiOrigin: 'https://api.deepseek.com', defaultModel: 'deepseek-flash', enabled: true },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    apiOrigin: 'https://api.deepseek.com',
+    defaultModel: 'deepseek-flash',
+    enabled: true,
+    models: [{ id: 'deepseek-flash', label: 'DeepSeek Flash' }],
+    auth: 'both',
+    effortField: 'output_config',
+    effortMap: { low: 'low', medium: 'high', high: 'high', max: 'max' },
+    maxTokens: 32768,
+    files: true,
+    thinkingToggle: true,
+    deepseekExtensions: true,
+    modelsUrl: 'https://api.deepseek.com/models',
+  },
   // 追加一项即可
 ]
-
-export const DEFAULT_PROVIDER_ID = 'deepseek'
 ```
 
 改完执行 `pnpm tauri:build`，请求地址与默认模型随之变化，无需改动任何聊天组件。
+`ProviderConfig` 现有 15 个字段（`id` / `label` / `apiOrigin` / `defaultModel` / `enabled` / `models` / `auth` / `effortField` / `effortMap` / `maxTokens` / `files` / `thinkingToggle` / `deepseekExtensions` / `modelsUrl` / `openai`）。
 
-## 五、未做的项
+## 五、当时未做、后来做了的项
 
-- **API Key 加密存储（P1）**：MVP 沿用明文 localStorage，已在设置页加隐私提示并在 README 标注为已知限制。
-- **隐藏语音/附件按钮（P2）**：跳过。隐藏需改动 `ChatInput.tsx`，会使业务改动文件数超出 5 个的预算；原项目功能全部保留更符合「能不改就不改」。
+| 项 | 第一批的判断 | 第二批的实际做法 |
+| --- | --- | --- |
+| 非 DeepSeek 厂商的附件 | 只给 DeepSeek（其余厂商隐藏附件按钮），理由是「改 base64 内联的收益远低于成本」 | **做了全厂商内联**：图片 / PDF 转 base64、文本抽正文；仅 DeepSeek 仍走 Files API |
+| 隐藏语音 / 附件按钮 | 跳过，理由是「隐藏需改动 `ChatInput.tsx`，会使业务改动文件数超出 5 个的预算」 | 附件做全厂商后改为**按厂商能力判断**（`provider.files`、模型视觉能力），不再靠隐藏按钮 |
+| API Key 加密存储（P1） | 沿用明文 localStorage，设置页加隐私提示 | **仍未做**，见 `HANDOVER.md` 待办 |
 
 ## 六、运行依赖
 
 Light_Seek 依赖 **WebView2 Runtime**（Windows 10/11 系统自带；Tauri 打包的安装包会在缺失时引导安装）。
 
-注意：在本机用 AI 编码工具（如 WorkBuddy）的终端启动 exe 时，窗口会**白屏**——这类工具会向子进程注入沙箱 DLL，
-`msedgewebview2.exe` 加载后未通过 Microsoft 签名级别校验，被 Code Integrity 阻止，渲染进程无法创建。
-这是工具沙箱与 WebView2 的冲突，与本项目无关。**直接双击 exe 运行即可正常渲染。**
+> **更正**：第一批文档写过「从 AI 编码工具的终端启动 exe 会白屏，原因是工具注入的沙箱 DLL 被 WebView2 签名校验拦截」。
+> 2026-12-14 查明这是**误判**——那次白屏是 `ChatInput.tsx` 的运行时 TDZ 错误（选择器访问了尚未初始化的 `const`），
+> 与启动方式无关；从终端启动同样能正常渲染（CDP 远程调试即证据）。
 
 ## 七、跨域：按厂商分两条通道
 
@@ -88,14 +112,14 @@ GLM 的情况特殊：它的**实际响应**带 ACAO，但 OPTIONS 预检响应�
 | Rust 侧（`tauri-plugin-http`） | DeepSeek、MiniMax、Kimi、GLM | 请求不受 CORS 约束；capabilities 里配域名白名单 |
 | 浏览器直连（OpenAI 兼容 `/chat/completions`） | Qwen | 协议在 `client.ts` 内部翻译成 Anthropic 事件 |
 
-配置层用 `ProviderConfig.openai` 声明后者的 base 与思考预算；`request()` 按当前提供方选 fetcher。
+配置层用 `ProviderConfig.openai` 声明后者的 base 与思考预算；`request()` 按**指定**提供方选 fetcher（第二批起支持传 provider，用于蜂群跨厂商）。
 
 ### OpenAI 通道的翻译
 
 上层（`store.ts` / `reply.ts`）只认 Anthropic 事件，因此翻译全部收在 `client.ts` 内，**上层零改动**：
 
 - 请求：`latest_reminder` 并入 system；assistant 只保留正文（OpenAI 协议不要求回传思考内容）；
-  思考用 `enable_thinking` + `thinking_budget`（档位映射到预算）
+  思考用 `enable_thinking` + `thinking_budget`（档位映射到预算，**第二批起仅对 `qwen*` 模型下发**）
 - 响应：`reasoning_content` → thinking 块、`content` → text 块，补齐 `message_start`、块边界与
   `message_delta` / `message_stop`；`finish_reason` 映射到 `stop_reason`
 
@@ -125,9 +149,75 @@ Rust 侧的 reqwest 默认只读环境变量，不读 Windows 系统代理设置
 | GLM | `GET https://open.bigmodel.cn/api/paas/v4/models` | 官方文档未记载该端点，失败时保留预置模型 |
 
 新增 `ProviderConfig.modelsUrl` 字段；解析器同时兼容 `data[].id`、`output.models[].model`、`models[]` 与纯数组。
-拉取结果存 `localStorage['chat-demo:fetched-models']`，按厂商隔离。
+拉取结果存 `localStorage['chat-demo:fetched-models']`，按厂商隔离；**第二批起只存 id**（分组概念已删除）。
 
 **注意**：GLM 官方 OpenAPI 规范中不含任何 `/models` 路径，该端点为实测存在（返回鉴权错误而非 404）但文档未记载，
 点击后若失败会提示「该厂商未提供模型列表接口，已使用预置模型」。Qwen 用的是放行跨域的 compatible-mode 端点
 （官方文档记载的 DashScope 原生 `/api/v1/models` 预检 403，浏览器直连不通）。
 
+## 九、第二批改动（2026-12-14）
+
+### 附件全厂商化
+
+| 文件 | 改动 | 为什么 |
+| --- | --- | --- |
+| `src/services/attachments.ts`、`src/services/uploadExts.ts` | 新增内联路径：图片 / PDF 转 base64 内容块（图片复用 4096px 长边压缩）、文本文件抽正文；上限 图片 5 MB / PDF 10 MB / 文本 1 MB | 其余四家没有 Files API，内联是唯一可行路径 |
+| `src/services/chat/drafts.ts` | `prepareDraftMessage(draft, tasks, inline)` 增加 `inline` 参数：内联模式下附件视为就绪，失败与重试入口都不出现 | 内联没有上传任务，发送前不预上传 |
+| `src/components/chatInput/DraftAttachments.tsx` | 新增：输入框里的附件列表（图片缩略图 / 文件卡片），每张卡片独立订阅自己的上传状态 | 上游没有输入框附件预览 |
+| `src/services/chat/store.ts`、`reply.ts` | 发送前按厂商选择 Files API 或内联；切换厂商 / 模型后发送前再校验一次类型、体积与视觉能力 | 避免带着上一家的 `file_id` 发给新厂商 |
+| `src/components/chatInput/ChatInput.tsx` | 附件按钮按厂商能力显示；发送按钮可用态订阅上传任务 | — |
+
+### 蜂群模式
+
+定义：**同一个 prompt 发给 N 个自选模型，各自完整回答，再由主导模型汇总整理**。
+
+| 文件 | 改动 | 为什么 |
+| --- | --- | --- |
+| `src/services/chat/swarm.ts`（新增） | 成员 / 阵容类型、汇总提示词与汇总输入 | 成员是「模型」不是「角色」 |
+| `src/services/chat/swarmState.ts`（新增） | 阵容弹窗开关 + 成员卡片运行状态 | 卡片只在运行期存在 |
+| `src/services/chat/store.ts` | `runSwarm`：成员并行流式（只写卡片）→ 主导模型汇总 → 写入唯一那条助手回复 → 卡片关闭 | 成员结果不写入会话、不导出 |
+| `src/components/chatInput/SwarmRosterModal.tsx`（新增） | 阵容弹窗：成员行（厂商 + 模型，2–6 个）+ 主导模型，记住选择 | 成员与主导都可跨厂商 |
+| `src/components/messages/SwarmCards.tsx`（新增） | 卡片面板：浮在输入框上方，卡内流式渲染 | 不再用主对话的堆叠气泡显示成员进度 |
+| `src/services/api/client.ts` | `streamMessage` / `completeOnce` / `request` 支持指定 provider | 成员用自己厂商的 Key 与端点 |
+
+**过程中纠正过的错误设计**（记录以免重犯）：最初做成了「主导模型拆任务板 → 分配角色 → 成员私有历史 + 共享黑板 → 主对话堆叠署名气泡」。
+用户指出这不是他要的：不要任务板，要同一 prompt 分发、成员各自完整出结果、卡片显示、汇总后关闭。相关代码已全部删除。
+
+### 输入框厂商切换器（删除模型分组）
+
+| 文件 | 改动 | 为什么 |
+| --- | --- | --- |
+| `src/components/chatInput/ChatInput.tsx` | 第二个下拉由「模型分组筛选」改为**厂商切换器**；模型下拉列出该厂商全部模型 | 原下拉叫「模型厂商」却只显示当前厂商的分组，用户找不到 DeepSeek / Kimi |
+| `src/config/providers.ts` | 删除 `ALL_MODEL_GROUPS`、`GROUP_PREFIXES`、`OWNER_LABELS`、`inferModelGroup`；`FetchedModel` 简化为 `{ id }` | 分组口径曾两次改错（一次臆造跨厂商分组），最终决定彻底不要分组概念 |
+| `src/services/settings.ts` | 删除 `modelGroup` 状态 / `setModelGroup` / `modelGroups` 与所有分组兜底 | 同上 |
+
+### 模型过滤与模型级能力裁剪
+
+| 文件 | 改动 | 为什么 |
+| --- | --- | --- |
+| `src/config/providers.ts` | 新增 `isChatModel()`（拉取时剔除语音 / 图像 / 向量 / 重排 / OCR / 机器翻译，保留 `vl` / `omni`）；`ModelConfig` 新增 `serverTools` | 一键获取模型会把 ASR / TTS / 图像生成等塞进聊天模型下拉；`deepseek-v4-pro` 不支持服务端工具与标题生成 |
+| `src/services/api/client.ts` | `toWireBody` 按模型裁剪 `tools` / `title`；OpenAI 通道的 `thinking_budget` 仅对 `qwen*` 下发；空 `system` 不下发 | 无差别下发会被服务端直接拒绝（真实报错见 `HANDOVER.md` 第四节） |
+
+### 界面修复
+
+| 改动 | 为什么 |
+| --- | --- |
+| 卡片面板由普通块改为绝对定位浮层；卡片加 `min-width: 0`、正文与报错加 `overflow-wrap: anywhere` | 面板原先撑高滚动容器，关闭后输入框被顶到顶部；长报错文本把页面撑出横向滚动条 |
+| 修复 `ChatInput.tsx` 选择器访问未初始化 `const` 的 TDZ 错误 | 启动即白屏（`tsc` 与 `oxlint` 都抓不到） |
+
+## 十、第三批：蜂群与错误处理的 DEBUG（2026-12-14）
+
+- **跨会话穿透**：`useSwarmRun` / `useSwarmLineup` 由全局单例改为按会话键隔离（`swarmState.ts`），
+  `SwarmCards` 只读当前会话的 run，阵容弹窗记录所属输入框，切换会话即关闭；
+  删除会话时清理其 run，`runSwarm` 收尾不再无条件关闭别人的卡片。
+- **错误体解析**：`client.ts` 统一解析 OpenAI / Anthropic / DashScope（`{code,message,request_id}`）/ 纯文本 / HTML 错误页，
+  并为「模型未开通 / 模型不存在 / 上下文超长 / 超时 / 无响应体」给出本地化说明（zh / en 成对）。
+  `describeReplyError` 供主对话与蜂群卡片共用。
+- **蜂群卡片面板**：面板改为纵向 flex + 内容自适应高度（上限 `min(42vh, 420px)`），
+  `.cards` 改为 `align-items/align-content: start`，短卡片不再被同行最高卡片拉出空白；
+  卡片内 Markdown 使用 `.ds-swarm-card-markdown` 收敛字号；新增状态点、完成计数、收起、逐卡复制、关闭。
+- **蜂群健壮性**：同厂商附件准备改为缓存 Promise（并发成员不重复上传）；成员失败保存结构化错误；
+  汇总输入标注未完整回答的成员；汇总为空按错误处理；汇总失败 / 用户停止时保留卡片（成员回答不再丢失）。
+- **回复记录厂商**：`AssistantMessage.providerId`；`streamReply` 按回复自己的厂商选 Key / 端点 / 附件路径，
+  修复蜂群汇总与切换厂商后的续写写错厂商的问题；朗读固定使用 DeepSeek 的 Key，且只在 DeepSeek 回复上提供入口。
+- **阵容校验**：打开阵容弹窗时校验记住的厂商与模型，已下线或不在列表里的回落到该厂商默认模型。

@@ -557,3 +557,19 @@ export const IconSparkleOutline16 = () => (
     />
   </svg>
 )
+
+/** 蜂群模式：一个节点分出两个成员，三个圆点互相连接 */
+export const IconSwarmOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M8 5.4V8M8 8L5.1 10.3M8 8L10.9 10.3"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <circle cx={8} cy={3.5} r={2} fill="currentColor" />
+    <circle cx={3.75} cy={11.75} r={2} fill="currentColor" />
+    <circle cx={12.25} cy={11.75} r={2} fill="currentColor" />
+  </svg>
+)

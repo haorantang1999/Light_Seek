@@ -9,66 +9,60 @@
 /** 统一的思考强度档位；各厂商实际取值见 effortMap */
 export type Effort = 'low' | 'medium' | 'high' | 'max'
 
-/** 「全部厂商」分组值；其余分组名来自模型列表响应或 id 前缀 */
-export const ALL_MODEL_GROUPS = 'all'
-
-/** 拉取到的模型：id 与所属厂商分组（同一端点常能调到多家模型） */
-export type FetchedModel = { id: string; group: string }
-
-/** 响应没有厂商字段时按 id 前缀推断分组 */
-const GROUP_PREFIXES: [prefix: string, group: string][] = [
-  ['qwen', 'Qwen'],
-  ['deepseek', 'DeepSeek'],
-  ['kimi', 'Kimi'],
-  ['moonshot', 'Kimi'],
-  ['glm', 'GLM'],
-  ['minimax', 'MiniMax'],
-  ['doubao', '豆包'],
-  ['seed', '豆包'],
-  ['yi-', 'Yi'],
-  ['baichuan', '百川'],
-  ['ernie', '文心'],
-  ['hunyuan', '混元'],
-  ['mistral', 'Mistral'],
-  ['llama', 'Llama'],
-  ['gpt', 'OpenAI'],
-  ['claude', 'Anthropic'],
-  ['gemini', 'Google'],
+/**
+ * 非对话模型的 id 关键词：语音与实时、向量与重排、图像与视频生成、文字识别等。
+ * 这些模型走不了聊天接口，「一键获取模型」拉取后直接剔除，避免聊天模型下拉被撑爆。
+ * 视觉理解模型（vl / omni / vision）属于对话模型，保留。
+ */
+const NON_CHAT_KEYWORDS = [
+  'asr',
+  'tts',
+  's2s',
+  'speech',
+  'audio',
+  'voice',
+  'realtime',
+  'livetranslate',
+  'embedding',
+  'embed',
+  'rerank',
+  'image',
+  'img',
+  'video',
+  'ocr',
 ]
 
-/**
- * 服务端 owner 字段的规范显示名：大小写不敏感匹配，避免拉取到的分组名与预置分组名不一致。
- * 例如 MiniMax 的 `/v1/models` 返回 `owned_by: "minimax"`，若原样采用，
- * 分组下拉里会同时出现「MiniMax」（预置）与「minimax」（拉取）两个看似相同、实际不同的分组。
- */
-const OWNER_LABELS: Record<string, string> = {
-  ...Object.fromEntries(GROUP_PREFIXES.map(([, group]) => [group.toLowerCase(), group])),
-  moonshot: 'Kimi',
-  zhipu: 'GLM',
-  alibaba: 'Qwen',
-  bytedance: '豆包',
-  baidu: '文心',
-  tencent: '混元',
-  meta: 'Llama',
-}
+/** 机器翻译模型（qwen-mt-uni、qwen-mt-plus）用边界匹配，避免误伤普通模型名 */
+const TRANSLATION_PATTERN = /(^|[-_/])mt([-_]|$)/
 
 /**
- * 模型所属厂商：**owner 绝对优先**。
- * 服务端只要给了 owner 就一律采用（经 OWNER_LABELS 规范化大小写），不再参考 id 前缀；
- * 只有服务端未提供 owner 时才回退到 id 前缀推断，认不出归到「其他」。
+ * 该模型能否走聊天接口：按 id 关键词判断，认不出的一律保留（宁可多留，不可误删）。
+ * 只在「一键获取模型」拉取时使用，已写入配置的模型不会被改动。
  */
-export const inferModelGroup = (id: string, owner?: string): string => {
-  const trimmed = owner?.trim()
-  if (trimmed) {
-    return OWNER_LABELS[trimmed.toLowerCase()] ?? trimmed
-  }
+export const isChatModel = (id: string): boolean => {
   const lower = id.toLowerCase()
-  return GROUP_PREFIXES.find(([prefix]) => lower.startsWith(prefix))?.[1] ?? '其他'
+  if (TRANSLATION_PATTERN.test(lower)) {
+    return false
+  }
+  return !NON_CHAT_KEYWORDS.some((keyword) => lower.includes(keyword))
 }
+
+/** 拉取到的模型：只有 id；模型归属由「当前厂商」决定，不再按厂商分组 */
+export type FetchedModel = { id: string }
 
 export interface ModelConfig {
   id: string
   label: string
+  /**
+   * 是否支持图片与 PDF 输入；缺省表示未知（按支持处理）。
+   * 明确设为 false 时，内联图片/PDF 会在发送前被拦截并提示。
+   */
+  vision?: boolean
+  /**
+   * 是否支持 DeepSeek 服务端工具（联网搜索 / 阅读链接）与标题生成；缺省按支持处理。
+   * 明确设为 false 时请求体不再带 tools 与 title，否则接口会直接报错。
+   */
+  serverTools?: boolean
 }
 
 export interface ProviderConfig {
@@ -120,7 +114,8 @@ export const PROVIDERS: ProviderConfig[] = [
     enabled: true,
     models: [
       { id: 'deepseek-flash', label: 'DeepSeek Flash' },
-      { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro' },
+      // 接口明确返回：该模型不支持服务端工具与标题生成，需改用 deepseek-flash
+      { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', serverTools: false },
     ],
     auth: 'both',
     effortField: 'output_config',
@@ -231,3 +226,10 @@ export const DEFAULT_PROVIDER: ProviderConfig =
 
 export const getProvider = (id: string): ProviderConfig =>
   PROVIDERS.find((provider) => provider.id === id && provider.enabled) ?? DEFAULT_PROVIDER
+
+/**
+ * 该模型是否支持 DeepSeek 服务端工具与标题生成。
+ * 只有预置表里明确标注 serverTools: false 的模型会被拦下，拉取到的模型按支持处理。
+ */
+export const modelSupportsServerTools = (providerId: string, modelId: string): boolean =>
+  getProvider(providerId).models.find((item) => item.id === modelId)?.serverTools !== false

@@ -2,7 +2,8 @@ import { fetch as tauriFetch } from '@tauri-apps/plugin-http'
 import { translate, type TranslationMessage } from '../../i18n/index.js'
 import {
   getProvider,
-  inferModelGroup,
+  isChatModel,
+  modelSupportsServerTools,
   type Effort,
   type FetchedModel,
   type ProviderConfig,
@@ -12,8 +13,8 @@ import { resizeUploadImage } from '../../utils/resizeUploadImage.js'
 import { readMessageEvent } from './parseEvent.js'
 import { readServerSentEvents } from './sse.js'
 import type {
-  ApiErrorBody,
   CreateMessageRequest,
+  FileBlockParam,
   FileObject,
   FilePurpose,
   MessageParam,
@@ -71,19 +72,133 @@ export class ApiError extends Error {
   constructor(
     readonly kind: ApiErrorKind,
     message: string | TranslationMessage,
-    readonly status?: number
+    readonly status?: number,
+    /** 服务端原文之外的可读说明（如「该模型尚未开通」）；有值时优先展示 */
+    localMessage?: TranslationMessage
   ) {
     super(typeof message === 'string' ? message : translate(message.key, message.params))
     this.name = 'ApiError'
-    this.localMessage = typeof message === 'string' ? undefined : message
+    this.localMessage = localMessage ?? (typeof message === 'string' ? undefined : message)
   }
 }
 
-const isErrorBody = (value: unknown): value is ApiErrorBody =>
-  typeof value === 'object' &&
-  value !== null &&
-  'error' in value &&
-  typeof (value as ApiErrorBody).error?.message === 'string'
+/** 错误体里可能承载文案的字段，按优先级排列 */
+const ERROR_TEXT_KEYS = ['message', 'msg', 'detail', 'error_description', 'error_msg'] as const
+/** 错误响应最长展示长度：超长的 HTML 错误页只保留开头 */
+const MAX_ERROR_TEXT = 600
+
+const asText = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim() ? value.trim() : null
+
+/**
+ * 读取错误体里的可读文案，兼容各家封装：
+ * OpenAI / Anthropic 的 `{error:{message}}`、DashScope 的 `{code,message,request_id}`、
+ * 以及常见的 `{message}` / `{msg}` / `{detail}` 与再包一层的 `{data:{...}}`。
+ */
+const readBodyMessage = (value: unknown, depth = 0): string | null => {
+  if (depth > 3 || typeof value !== 'object' || value === null) {
+    return null
+  }
+  const record = value as Record<string, unknown>
+  const nested = record.error
+  if (typeof nested === 'string') {
+    return asText(nested)
+  }
+  if (nested && typeof nested === 'object') {
+    const inner = readBodyMessage(nested, depth + 1)
+    if (inner) {
+      return inner
+    }
+  }
+  for (const key of ERROR_TEXT_KEYS) {
+    const text = asText(record[key])
+    if (text) {
+      return text
+    }
+  }
+  for (const key of ['data', 'body', 'response', 'result'] as const) {
+    const inner = readBodyMessage(record[key], depth + 1)
+    if (inner) {
+      return inner
+    }
+  }
+  return null
+
+}
+
+/** 真正的错误帧：有 error 字段、type 为 error，或 DashScope 风格的 code + message */
+const isErrorPayload = (value: unknown): boolean => {
+  if (typeof value !== 'object' || value === null) {
+    return false
+  }
+  const record = value as Record<string, unknown>
+  if ('error' in record || record.type === 'error') {
+    return true
+  }
+  return typeof record.code === 'string' && typeof record.message === 'string'
+}
+
+const stripHtml = (text: string): string =>
+  text
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+const clipErrorText = (text: string): string =>
+  text.length > MAX_ERROR_TEXT ? `${text.slice(0, MAX_ERROR_TEXT)}…` : text
+
+/** 把任意错误响应体（JSON / 纯文本 / HTML 错误页）转成可读文案 */
+const readErrorText = (text: string): string | null => {
+  const raw = text.trim()
+  if (!raw) {
+    return null
+  }
+  try {
+    const message = readBodyMessage(JSON.parse(raw))
+    if (message) {
+      return clipErrorText(message)
+    }
+  } catch {
+    // 不是 JSON：按纯文本或 HTML 处理
+  }
+  if (raw.startsWith('<')) {
+    const stripped = stripHtml(raw)
+    return stripped ? clipErrorText(stripped) : null
+  }
+  return clipErrorText(raw)
+}
+
+/**
+ * 能识别出的常见失败：给出本地化的可读说明，服务端原文仍然保留在 message 里。
+ * 顺序有意义：先匹配更具体的情况。
+ */
+const ERROR_TEXT_PATTERNS: ReadonlyArray<readonly [TranslationMessage['key'], RegExp]> = [
+  ['replyModelNotActivated', /not\s+activated|not\s+been\s+activated|未开通|未激活|not\s+enabled/i],
+  [
+    'replyModelNotFound',
+    /model[^.]{0,40}\b(not\s+exist|not\s+found)\b|model_not_found|no\s+such\s+model|does\s+not\s+exist/i,
+  ],
+  ['replyContextTooLong', /context\s+length|maximum\s+context|too\s+many\s+tokens|token\s+limit/i],
+  ['replyTimeout', /timed?\s*out|timeout/i],
+]
+
+/** 文案兜底：没有服务端文案时至少说明是哪种失败，避免回复里一片空白 */
+const localMessageFor = (message: string, status?: number): TranslationMessage | undefined => {
+  for (const [key, pattern] of ERROR_TEXT_PATTERNS) {
+    if (pattern.test(message)) {
+      return { key }
+    }
+  }
+  if (message) {
+    return undefined
+  }
+  return status !== undefined && status >= 400
+    ? { key: 'replyRequestFailed', params: { status } }
+    : { key: 'replyUnexpectedResponse' }
+}
 
 const readErrorResponse = async (
   response: Response,
@@ -91,22 +206,18 @@ const readErrorResponse = async (
   fallback = response.statusText
 ): Promise<ApiError> => {
   const text = await response.text().catch(() => '')
-  let message = text || fallback
-  try {
-    const body: unknown = JSON.parse(text)
-    if (isErrorBody(body)) {
-      message = body.error.message
-    }
-  } catch {
-    // 非 JSON 响应体直接展示原文
-  }
-  return new ApiError(kind, message, response.status)
+  const message = readErrorText(text) ?? clipErrorText(fallback ?? '')
+  return new ApiError(kind, message, response.status, localMessageFor(message, response.status))
 }
 
-export const request = async (url: string, init: RequestInit): Promise<Response> => {
+export const request = async (
+  url: string,
+  init: RequestInit,
+  provider: ProviderConfig = currentProvider()
+): Promise<Response> => {
   let response: Response
   try {
-    response = await fetchFor(currentProvider())(url, init)
+    response = await fetchFor(provider)(url, init)
   } catch (error) {
     if (init.signal?.aborted) {
       throw error
@@ -157,7 +268,8 @@ const toWireBody = (provider: ProviderConfig, body: CreateMessageRequest) => {
   }
   const wire: Record<string, unknown> = {
     model: rest.model,
-    system: wireSystem,
+    // 蜂群成员不带 system prompt，空值不下发，避免个别接口拒绝空 system
+    ...(wireSystem ? { system: wireSystem } : {}),
     messages: wireMessages,
     max_tokens: provider.maxTokens,
   }
@@ -175,9 +287,12 @@ const toWireBody = (provider: ProviderConfig, body: CreateMessageRequest) => {
   }
   if (provider.deepseekExtensions) {
     wire.safety_check = rest.safety_check
-    wire.tools = rest.tools
-    if (rest.title) {
-      wire.title = rest.title
+    // 部分模型（如 deepseek-v4-pro）不支持服务端工具与标题生成，带上会被接口直接拒绝
+    if (modelSupportsServerTools(provider.id, rest.model)) {
+      wire.tools = rest.tools
+      if (rest.title) {
+        wire.title = rest.title
+      }
     }
   }
   return wire
@@ -185,12 +300,39 @@ const toWireBody = (provider: ProviderConfig, body: CreateMessageRequest) => {
 
 // ---------- OpenAI 兼容通道（/chat/completions，浏览器直连） ----------
 
-type OpenAIMessage = { role: 'system' | 'user' | 'assistant'; content: string }
+type OpenAIContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } }
+
+type OpenAIMessage = {
+  role: 'system' | 'user' | 'assistant'
+  content: string | OpenAIContentPart[]
+}
+
+/**
+ * 用户内容块转 OpenAI 部件：内联图片转 data URL；
+ * file_id 引用与 PDF 在该通道没有对应表示，直接丢弃。
+ */
+const toOpenAIParts = (
+  content: string | (FileBlockParam | TextBlockParam)[]
+): OpenAIContentPart[] =>
+  typeof content === 'string'
+    ? [{ type: 'text', text: content }]
+    : content.flatMap((block): OpenAIContentPart[] => {
+        if (block.type === 'text') {
+          return [{ type: 'text', text: block.text }]
+        }
+        if (block.type === 'image' && block.source.type === 'base64') {
+          const { media_type, data } = block.source
+          return [{ type: 'image_url', image_url: { url: `data:${media_type};base64,${data}` } }]
+        }
+        return []
+      })
 
 /**
  * Anthropic 消息转 OpenAI 消息：system 提到首条，latest_reminder 并入 system，
  * assistant 只保留正文——OpenAI 协议不要求回传思考内容。
- * 附件仅 DeepSeek 支持，此处只提取文本块。
+ * 纯文本仍用字符串 content，只有带内联图片时才发部件数组。
  */
 const toOpenAIMessages = (system: string, messages: MessageParam[]): OpenAIMessage[] => {
   const isText = (block: { type: string }): block is TextBlockParam => block.type === 'text'
@@ -200,22 +342,21 @@ const toOpenAIMessages = (system: string, messages: MessageParam[]): OpenAIMessa
         message.role === 'latest_reminder'
     )
     .map((message) => message.content)
-  const result: OpenAIMessage[] = [
-    { role: 'system', content: [system, ...reminders].join('\n\n') },
-  ]
+  const systemText = [system, ...reminders].join('\n\n')
+  const result: OpenAIMessage[] = systemText ? [{ role: 'system', content: systemText }] : []
   for (const message of messages) {
     if (message.role === 'latest_reminder') {
       continue
     }
     if (message.role === 'user') {
-      const text =
-        typeof message.content === 'string'
-          ? message.content
-          : message.content
-              .filter(isText)
-              .map((block) => block.text)
-              .join('\n')
-      result.push({ role: 'user', content: text })
+      const parts = toOpenAIParts(message.content)
+      const hasImage = parts.some((part) => part.type === 'image_url')
+      result.push({
+        role: 'user',
+        content: hasImage
+          ? parts
+          : parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n'),
+      })
       continue
     }
     const text = message.content
@@ -228,6 +369,13 @@ const toOpenAIMessages = (system: string, messages: MessageParam[]): OpenAIMessa
 }
 
 /** OpenAI 通道的请求体：思考用 enable_thinking + thinking_budget，档位映射到预算 */
+/**
+ * DashScope 的 thinking_budget 只对通义自家模型有效；托管在它上面的第三方模型
+ * （kimi / glm / deepseek 等）会直接报「Parameter thinking_budget is not supported」。
+ */
+const supportsThinkingBudget = (modelId: string): boolean =>
+  modelId.toLowerCase().startsWith('qwen')
+
 const toOpenAIBody = (
   provider: ProviderConfig,
   body: CreateMessageRequest,
@@ -237,14 +385,19 @@ const toOpenAIBody = (
   if (!openai) {
     throw new ApiError('protocol', 'provider has no openai channel')
   }
-  const thinking = body.thinking.type === 'enabled'
+  const thinking = body.thinking.type === 'enabled' && supportsThinkingBudget(body.model)
   return {
     model: body.model,
     messages: toOpenAIMessages(body.system, body.messages),
     max_tokens: provider.maxTokens,
     stream,
-    enable_thinking: thinking,
-    ...(thinking && body.effort ? { thinking_budget: openai.thinkingBudget[body.effort] } : {}),
+    // 不支持思考预算的模型整组参数都不下发，避免被接口拒绝
+    ...(thinking
+      ? {
+          enable_thinking: true,
+          ...(body.effort ? { thinking_budget: openai.thinkingBudget[body.effort] } : {}),
+        }
+      : {}),
   }
 }
 
@@ -285,16 +438,20 @@ async function* streamOpenAI(
   if (!openai) {
     throw new ApiError('protocol', 'provider has no openai channel')
   }
-  const response = await request(`${openai.base}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      ...authHeaders(provider, apiKey),
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
+  const response = await request(
+    `${openai.base}/chat/completions`,
+    {
+      method: 'POST',
+      headers: {
+        ...authHeaders(provider, apiKey),
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      },
+      body: JSON.stringify(toOpenAIBody(provider, body, true)),
+      signal,
     },
-    body: JSON.stringify(toOpenAIBody(provider, body, true)),
-    signal,
-  })
+    provider
+  )
   const contentType = response.headers.get('Content-Type') ?? ''
   if (!response.body || !contentType.includes('text/event-stream')) {
     throw await readErrorResponse(response, 'protocol', '')
@@ -325,8 +482,9 @@ async function* streamOpenAI(
     } catch {
       continue
     }
-    if (isErrorBody(payload)) {
-      throw new ApiError('stream', payload.error.message)
+    if (isErrorPayload(payload)) {
+      const message = readBodyMessage(payload) ?? ''
+      throw new ApiError('stream', message, undefined, localMessageFor(message))
     }
     const chunk = payload as OpenAIChunk
     if (!started) {
@@ -420,7 +578,7 @@ export const verifyApiKey = async (apiKey: string, signal?: AbortSignal): Promis
   })
 }
 
-/** 从各种形态的模型列表响应里取出模型 id 与厂商：OpenAI 的 data[].id、DashScope 的 output.models[].model、纯数组都认 */
+/** 从各种形态的模型列表响应里取出模型 id：OpenAI 的 data[].id、DashScope 的 output.models[].model、纯数组都认 */
 const readModels = (payload: unknown): FetchedModel[] => {
   const root =
     payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null
@@ -436,19 +594,12 @@ const readModels = (payload: unknown): FetchedModel[] => {
   }
   const read = (item: unknown): FetchedModel | null => {
     if (typeof item === 'string') {
-      return { id: item.trim(), group: inferModelGroup(item.trim()) }
+      return item.trim() ? { id: item.trim() } : null
     }
     if (item && typeof item === 'object') {
       const record = item as Record<string, unknown>
       const raw = record.id ?? record.model ?? record.name
-      if (typeof raw !== 'string' || !raw.trim()) {
-        return null
-      }
-      const owner = record.owned_by ?? record.provider ?? record.owner ?? record.organization
-      return {
-        id: raw.trim(),
-        group: inferModelGroup(raw.trim(), typeof owner === 'string' ? owner : undefined),
-      }
+      return typeof raw === 'string' && raw.trim() ? { id: raw.trim() } : null
     }
     return null
   }
@@ -464,7 +615,8 @@ const readModels = (payload: unknown): FetchedModel[] => {
 }
 
 /**
- * 「一键获取模型」：拉取当前提供方的官方模型列表，返回模型 id 与所属厂商。
+ * 「一键获取模型」：拉取当前提供方的官方模型列表，只返回模型 id。
+ * 语音、图像、向量等走不了聊天接口的模型在这里剔除，只留对话模型。
  * 不产生对话费用；提供方不提供该端点时抛出可本地化的错误。
  */
 export const fetchModels = async (apiKey: string, signal?: AbortSignal): Promise<FetchedModel[]> => {
@@ -478,7 +630,7 @@ export const fetchModels = async (apiKey: string, signal?: AbortSignal): Promise
     signal,
   })
   const payload: unknown = await response.json().catch(() => null)
-  const models = readModels(payload)
+  const models = readModels(payload).filter((model) => isChatModel(model.id))
   if (models.length === 0) {
     throw new ApiError('protocol', { key: 'modelsEmptyResponse' })
   }
@@ -529,65 +681,101 @@ const hasFile = (body: CreateMessageRequest) =>
   body.messages.some(
     (message) =>
       typeof message.content !== 'string' &&
-      message.content.some((block) => block.type === 'image' || block.type === 'document')
+      message.content.some(
+        (block) =>
+          (block.type === 'image' || block.type === 'document') && block.source.type === 'file'
+      )
   )
 
 /**
  * 一次性非流式请求，用于提示词增强等需要隔离上下文的场景。
  * 不携带任何会话历史，只发送 system + 单条 user 消息，返回拼接后的正文。
+ * providerId / apiKey 可覆盖当前厂商，用于蜂群成员跨厂商调用。
  */
 export const completeOnce = async (
   system: string,
   userText: string,
   signal: AbortSignal,
-  effort: Effort
+  effort: Effort,
+  options: {
+    model?: string
+    files?: (FileBlockParam | TextBlockParam)[]
+    providerId?: string
+    apiKey?: string
+  } = {}
 ): Promise<string> => {
-  const provider = currentProvider()
-  const { apiKey, model } = useSettings.getState()
-  const modelId = model ?? provider.defaultModel
+  const provider = options.providerId ? getProvider(options.providerId) : currentProvider()
+  const { apiKey: currentKey, model } = useSettings.getState()
+  const apiKey = options.apiKey ?? currentKey ?? ''
+  // 指定了厂商时不再回退到当前聊天模型（它属于另一家厂商）
+  const modelId =
+    options.model ?? (options.providerId ? provider.defaultModel : (model ?? provider.defaultModel))
+  const files = options.files ?? []
+  const userContent =
+    files.length > 0 ? [...files, { type: 'text' as const, text: userText }] : userText
   if (provider.openai) {
-    const response = await request(`${provider.openai.base}/chat/completions`, {
+    const response = await request(
+      `${provider.openai.base}/chat/completions`,
+      {
+        method: 'POST',
+        headers: {
+          ...authHeaders(provider, apiKey),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: modelId,
+          messages: toOpenAIMessages(system, [{ role: 'user', content: userContent }]),
+          max_tokens: provider.maxTokens,
+          ...(supportsThinkingBudget(modelId)
+            ? { enable_thinking: true, thinking_budget: provider.openai.thinkingBudget[effort] }
+            : {}),
+        }),
+        signal,
+      },
+      provider
+    )
+    const data = (await response.json().catch(() => null)) as {
+      choices?: { message?: { content?: string | null } }[]
+    } | null
+    const content = data?.choices?.[0]?.message?.content
+    if (typeof content !== 'string') {
+      // 没有 choices / content 时按协议错误处理，避免空字符串被当成正常结果
+      throw new ApiError('protocol', { key: 'replyUnexpectedResponse' })
+    }
+    return content.trim()
+  }
+  const effortValue = provider.effortMap[effort]
+  // beta 头只对 Files API 的 file_id 引用有意义，内联 base64 不需要
+  const hasFileRef = files.some(
+    (block) => (block.type === 'image' || block.type === 'document') && block.source.type === 'file'
+  )
+  const response = await request(
+    `${anthropicBase(provider)}/messages`,
+    {
       method: 'POST',
       headers: {
-        ...authHeaders(provider, apiKey ?? ''),
+        ...anthropicHeaders(provider, apiKey, hasFileRef),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
         model: modelId,
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: userText },
-        ],
         max_tokens: provider.maxTokens,
-        enable_thinking: true,
-        thinking_budget: provider.openai.thinkingBudget[effort],
+        system,
+        messages: [{ role: 'user', content: userContent }],
+        ...(provider.effortField === 'output_config'
+          ? { output_config: { effort: effortValue } }
+          : { reasoning_effort: effortValue }),
       }),
       signal,
-    })
-    const data = (await response.json()) as {
-      choices?: { message?: { content?: string | null } }[]
-    }
-    return (data.choices?.[0]?.message?.content ?? '').trim()
-  }
-  const effortValue = provider.effortMap[effort]
-  const response = await request(`${anthropicBase(provider)}/messages`, {
-    method: 'POST',
-    headers: {
-      ...authHeaders(provider, apiKey ?? ''),
-      'Content-Type': 'application/json',
     },
-    body: JSON.stringify({
-      model: modelId,
-      max_tokens: provider.maxTokens,
-      system,
-      messages: [{ role: 'user', content: userText }],
-      ...(provider.effortField === 'output_config'
-        ? { output_config: { effort: effortValue } }
-        : { reasoning_effort: effortValue }),
-    }),
-    signal,
-  })
-  const data = (await response.json()) as { content: { type: string; text?: string }[] }
+    provider
+  )
+  const data = (await response.json().catch(() => null)) as {
+    content?: { type: string; text?: string }[]
+  } | null
+  if (!Array.isArray(data?.content)) {
+    throw new ApiError('protocol', { key: 'replyUnexpectedResponse' })
+  }
   return data.content
     .filter((block) => block.type === 'text')
     .map((block) => block.text ?? '')
@@ -599,28 +787,34 @@ export const completeOnce = async (
  * 逐个产出流式事件，收到 message_stop 时结束。
  * 声明了 openai 通道的厂商走 chat completions 并在内部翻译成 Anthropic 事件；
  * 其余走 POST /anthropic/v1/messages。
+ * providerId 可覆盖当前厂商，用于蜂群成员跨厂商调用。
  * ping、保活注释与无法解析的内容不产出；中止请求时抛出 signal 的 AbortError。
  */
 export async function* streamMessage(
   apiKey: string,
   body: CreateMessageRequest,
-  signal: AbortSignal
+  signal: AbortSignal,
+  providerId?: string
 ): AsyncGenerator<MessageStreamEvent> {
-  const provider = currentProvider()
+  const provider = providerId ? getProvider(providerId) : currentProvider()
   if (provider.openai) {
     yield* streamOpenAI(provider, apiKey, body, signal)
     return
   }
-  const response = await request(`${anthropicBase(provider)}/messages`, {
-    method: 'POST',
-    headers: {
-      ...anthropicHeaders(provider, apiKey, hasFile(body)),
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
+  const response = await request(
+    `${anthropicBase(provider)}/messages`,
+    {
+      method: 'POST',
+      headers: {
+        ...anthropicHeaders(provider, apiKey, hasFile(body)),
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      },
+      body: JSON.stringify({ ...toWireBody(provider, body), stream: true }),
+      signal,
     },
-    body: JSON.stringify({ ...toWireBody(provider, body), stream: true }),
-    signal,
-  })
+    provider
+  )
   const contentType = response.headers.get('Content-Type') ?? ''
   if (!response.body || !contentType.includes('text/event-stream')) {
     throw await readErrorResponse(response, 'protocol', '')
@@ -634,11 +828,13 @@ export async function* streamMessage(
         continue
       }
     }
-    if (isErrorBody(payload)) {
-      throw new ApiError('stream', payload.error.message)
+    if (isErrorPayload(payload)) {
+      const message = readBodyMessage(payload) ?? ''
+      throw new ApiError('stream', message, undefined, localMessageFor(message))
     }
     if (eventName === 'error') {
-      throw new ApiError('stream', data)
+      const message = readErrorText(data) ?? ''
+      throw new ApiError('stream', message, undefined, localMessageFor(message))
     }
     const event = readMessageEvent(payload)
     if (!event) {

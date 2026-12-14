@@ -1,13 +1,13 @@
 import { create } from 'zustand'
 import type { LinkedMessage, TranslationMessage } from '../i18n/index.js'
 import { getAbortReason, throwIfAborted } from '../utils/abort.js'
-import { isUploadImageOversized } from '../utils/resizeUploadImage.js'
-import { uploadFile } from './api/client.js'
+import { isUploadImageOversized, resizeUploadImage } from '../utils/resizeUploadImage.js'
+import { ApiError, uploadFile } from './api/client.js'
 import { classifyApiError, getUploadErrorInfo, isRetryableApiError } from './api/errors.js'
-import type { FilePurpose } from './api/types.js'
+import type { FilePurpose, InlineData } from './api/types.js'
 import { loadFile } from './chat/db.js'
 import type { FileAttachment } from './chat/types.js'
-import { ACCEPT_FILE_EXTS } from './uploadExts.js'
+import { ACCEPT_FILE_EXTS, INLINE_IMAGE_TYPES, INLINE_TEXT_EXTS } from './uploadExts.js'
 
 /** 允许上传的扩展名，按扩展名白名单过滤，清单见 uploadExts.ts */
 export const ACCEPTED_EXTS = ACCEPT_FILE_EXTS
@@ -46,10 +46,112 @@ const getMaxSizeMB = (file: File) =>
     ? MAX_USER_DATA_SIZE_MB
     : MAX_SIZE_MB
 
-/** 添加前校验：格式 → 大小 → 数量，任一不满足即整批不添加 */
-export const validateFiles = (files: File[], currentCount: number): TranslationMessage | null => {
+/** 内联体积上限（MB）：图片、PDF、文本分别限制，超出的只能走 Files API */
+export const INLINE_MAX_MB = { image: 5, document: 10, text: 1 } as const
+
+type InlineKind = keyof typeof INLINE_MAX_MB
+
+/** 内联类型：图片与 PDF 走 base64 内容块，文本抽取正文；其余类型（Office、epub 等）不支持内联 */
+const inlineKind = (name: string): InlineKind | null => {
+  const ext = getFileExt(name)
+  if (Object.hasOwn(INLINE_IMAGE_TYPES, ext)) {
+    return 'image'
+  }
+  if (ext === 'pdf') {
+    return 'document'
+  }
+  return INLINE_TEXT_EXTS.has(ext) ? 'text' : null
+}
+
+/** 该附件是否需要模型具备图片 / 文档理解能力 */
+export const needsVision = (name: string): boolean => {
+  const kind = inlineKind(name)
+  return kind === 'image' || kind === 'document'
+}
+
+/** 单个附件的内联可行性：类型与体积；可内联返回 null */
+export const validateInlineFile = (file: File): TranslationMessage | null => {
+  const kind = inlineKind(file.name)
+  if (!kind) {
+    return { key: 'uploadInlineUnsupportedType' }
+  }
+  const limit = INLINE_MAX_MB[kind]
+  return file.size > limit * 1024 * 1024
+    ? { key: 'uploadInlineTooLarge', params: { name: file.name, limit } }
+    : null
+}
+
+const toBase64 = async (blob: Blob): Promise<string> => {
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  let binary = ''
+  // 分块拼接，避免一次性展开超长数组触发调用栈上限
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
+  }
+  return btoa(binary)
+}
+
+/** 读取附件的内联内容；类型不支持或超限时抛出带本地文案的 ApiError */
+export const readInlineData = async (
+  blob: Blob,
+  name: string,
+  signal?: AbortSignal
+): Promise<InlineData> => {
+  const kind = inlineKind(name)
+  if (!kind) {
+    throw new ApiError('http', { key: 'uploadInlineUnsupportedType' })
+  }
+  const limit = INLINE_MAX_MB[kind]
+  if (blob.size > limit * 1024 * 1024) {
+    throw new ApiError('http', { key: 'uploadInlineTooLarge', params: { name, limit } })
+  }
+  throwIfAborted(signal)
+  if (kind === 'text') {
+    return { kind, text: await blob.text() }
+  }
+  if (kind === 'image') {
+    const file = blob instanceof File ? blob : new File([blob], name, { type: blob.type })
+    // 复用上传前的长边压缩；压缩后可能转成 PNG，媒体类型以实际编码为准
+    const resized = await resizeUploadImage(file, signal)
+    return {
+      kind,
+      mediaType: resized.type || INLINE_IMAGE_TYPES[getFileExt(name)],
+      data: await toBase64(resized),
+    }
+  }
+  return { kind, mediaType: 'application/pdf', data: await toBase64(blob) }
+}
+
+/** 读取一组附件的内联内容并挂到附件上（不写回会话），交给 toFileBlocks 转成内容块 */
+export const withInlineData = async <T extends { blob: Blob; name: string }>(
+  files: T[],
+  signal?: AbortSignal
+): Promise<(T & { serverId: null; inline: InlineData })[]> => {
+  const result: (T & { serverId: null; inline: InlineData })[] = []
+  for (const file of files) {
+    result.push({
+      ...file,
+      serverId: null,
+      inline: await readInlineData(file.blob, file.name, signal),
+    })
+  }
+  return result
+}
+
+/** 添加前校验：格式 → 大小 → 数量，任一不满足即整批不添加；inline 时按内联上限校验 */
+export const validateFiles = (
+  files: File[],
+  currentCount: number,
+  inline = false
+): TranslationMessage | null => {
   if (files.some((file) => !isAcceptedExt(file.name))) {
     return { key: 'uploadUnsupportedFormat' }
+  }
+  if (inline) {
+    const rejected = files.map(validateInlineFile).find((error) => error !== null)
+    if (rejected) {
+      return rejected
+    }
   }
   const oversized = files.find((file) => file.size > getMaxSizeMB(file) * 1024 * 1024)
   if (oversized) {
@@ -66,6 +168,10 @@ export const validateFiles = (files: File[], currentCount: number): TranslationM
  * 服务端原文多为英文且较长，不直接展示。
  */
 export const describeUploadError = (error: unknown): TranslationMessage => {
+  // 厂商不支持、类型不支持、超出内联上限等本地原因直接透出，不吞成笼统的「上传失败」
+  if (error instanceof ApiError && error.localMessage) {
+    return error.localMessage
+  }
   if (classifyApiError(error) === 'serverBusy') {
     return { key: 'uploadServerBusy' }
   }

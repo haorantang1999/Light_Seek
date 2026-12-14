@@ -4,7 +4,6 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -15,19 +14,21 @@ import {
   IconSendOutline16,
   IconSparkleOutline16,
   IconStopFill16,
+  IconSwarmOutline16,
   IconThinkOutline14,
 } from '../base/icons.js'
 import {
-  modelGroups,
   modelOptions,
+  modelSupportsVision,
   setEffort,
   setModel,
-  setModelGroup,
+  setProviderId,
   setSearch,
+  setSwarm,
   setThinking,
   useSettings,
 } from '../../services/settings.js'
-import { ALL_MODEL_GROUPS, getProvider } from '../../config/providers.js'
+import { PROVIDERS, getProvider } from '../../config/providers.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { sendMessage, stopReply, useChatStore } from '../../services/chat/store.js'
 import {
@@ -42,19 +43,27 @@ import {
 } from '../../services/chat/drafts.js'
 import { stopReadAloud } from '../../services/speech/readAloud.js'
 import { enhancePrompt } from '../../services/promptEnhance.js'
+import { openSwarmLineup, swarmKeyOf } from '../../services/chat/swarmState.js'
 import { IconButton } from '../base/IconButton.js'
 import { Select } from '../base/Select.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { ensureApiKey } from '../settings/settingsDialogState.js'
 import { DragMask, useFileDrop } from './DragMask.js'
 import { showToast } from '../base/toastState.js'
-import { ACCEPT, useUploads } from '../../services/attachments.js'
+import { ACCEPT, needsVision, useUploads, validateFiles } from '../../services/attachments.js'
 import { DraftAttachments } from './DraftAttachments.js'
 import { useVoiceInput } from './useVoiceInput.js'
 import { VoiceButton } from './VoiceButton.js'
 import { Spectrum } from './Spectrum.js'
+import { SwarmRosterModal } from './SwarmRosterModal.js'
 import { useTranslate } from '../../i18n/index.js'
 import styles from './ChatInput.module.css'
+
+/** 厂商下拉的选项：所有启用的提供方，选中即切换厂商（模型下拉随之换成该厂商接口的模型） */
+const PROVIDER_OPTIONS = PROVIDERS.filter((item) => item.enabled).map((item) => ({
+  value: item.id,
+  label: item.label,
+}))
 
 /** 输入框：自适应高度的文本框 + 文件 + 深度思考与智能搜索开关 + 语音输入 + 发送 / 停止 */
 export const ChatInput = memo(function ChatInput({ sessionId }: { sessionId: string | null }) {
@@ -67,7 +76,6 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const draft = useDrafts((state) => state.drafts.get(sessionId) ?? EMPTY_DRAFT)
   const { text, attachments } = draft
   const setText = (value: string) => setDraftText(sessionId, value)
-  const draftReady = useUploads((state) => prepareDraftMessage(draft, state.tasks) !== null)
   const streaming = useChatStore(
     (state) => sessionId !== null && Object.hasOwn(state.streaming, sessionId)
   )
@@ -75,18 +83,17 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const importingHistory = useChatStore((state) => state.importingHistory)
   const isMobile = useIsMobile()
   const search = useSettings((state) => state.search)
+  const swarm = useSettings((state) => state.swarm)
   const providerId = useSettings((state) => state.providerId)
   const model = useSettings((state) => state.model)
-  const modelGroup = useSettings((state) => state.modelGroup)
   const effort = useSettings((state) => state.effort)
   // 订阅拉取结果，「一键获取模型」后下拉立即刷新
   const fetchedModels = useSettings((state) => state.fetchedModels)
   const provider = getProvider(providerId)
-  // 只有拉到多家厂商的模型时才需要分组筛选
-  const groups = useMemo(
-    () => modelGroups(providerId, fetchedModels),
-    [providerId, fetchedModels]
-  )
+  /** 厂商没有 Files API 时附件走内联（图片 / PDF base64、文本抽正文），加入草稿时不预上传 */
+  const inline = !provider.files
+  // 发送按钮的可用态：必须在 inline 声明之后订阅，选择器会在渲染时同步执行
+  const draftReady = useUploads((state) => prepareDraftMessage(draft, state.tasks, inline) !== null)
   // 语音走 DeepSeek 专有的 ASR / TTS 接口，其他提供方不提供
   const voiceAvailable = provider.id === 'deepseek'
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -111,10 +118,18 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   }, [t])
 
   const acceptFiles = (files: File[]) => {
-    if (files.length === 0 || useChatStore.getState().importingHistory || !ensureApiKey()) {
+    if (files.length === 0 || useChatStore.getState().importingHistory) {
       return
     }
-    const error = addDraftFiles(sessionId, files, useSettings.getState().apiKey ?? '')
+    // 图片与 PDF 需要模型支持视觉；文本文件任何模型都能读
+    if (files.some((file) => needsVision(file.name)) && !modelSupportsVision()) {
+      showToast({ key: 'uploadModelNoVision', type: 'error' })
+      return
+    }
+    if (!ensureApiKey()) {
+      return
+    }
+    const error = addDraftFiles(sessionId, files, useSettings.getState().apiKey ?? '', inline)
     if (error) {
       showToast(error)
     }
@@ -190,11 +205,35 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const canSend = !importingHistory && !streaming && voice.status === 'idle' && draftReady
 
   const send = () => {
+    const draft = getDraft(sessionId)
     if (
       useChatStore.getState().importingHistory ||
       voice.status !== 'idle' ||
-      !prepareDraftMessage(getDraft(sessionId), useUploads.getState().tasks)
+      !prepareDraftMessage(draft, useUploads.getState().tasks, inline)
     ) {
+      return
+    }
+    // 切换厂商或模型后，草稿里的附件可能已不可用（类型 / 体积 / 视觉能力），发送前再校验一次
+    const invalid = validateFiles(
+      draft.attachments.map((item) => item.file),
+      0,
+      inline
+    )
+    if (invalid) {
+      showToast({ ...invalid, type: 'error' })
+      return
+    }
+    // /swarm 前缀或开关开启时先打开阵容弹窗，确认后才真正发送
+    const command = /^\/swarm(?=\s|$)/i.test(draft.text.trim())
+    if (command || swarm) {
+      if (command) {
+        setText(draft.text.trim().replace(/^\/swarm\s*/i, ''))
+      }
+      if (!ensureApiKey()) {
+        return
+      }
+      // 阵容弹窗属于这个输入框：记住它在哪个会话里打开，切走后不会再弹到别的会话
+      openSwarmLineup(swarmKeyOf(sessionId))
       return
     }
     // 文本与上传完成态由提交动作读取最新快照，不使用上一次渲染的草稿。
@@ -218,7 +257,13 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
         }
       }}
     >
-      <DraftAttachments items={attachments} onRetry={retryFile} onRemove={removeFile} />
+      <DraftAttachments
+        items={attachments}
+        inline={inline}
+        onRetry={retryFile}
+        onRemove={removeFile}
+      />
+      <SwarmRosterModal sessionId={sessionId} />
       <div className={styles.textareaWrapper}>
         <textarea
           ref={textareaRef}
@@ -257,27 +302,22 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
         </div>
       </div>
       <div className={styles.functionRow}>
-        {/* 模型 / 厂商分组 / 思考强度 / 深度思考与智能搜索开关，tooltip 在按钮上方 */}
+        {/* 模型 / 厂商 / 思考强度 / 深度思考与智能搜索开关，tooltip 在按钮上方 */}
         <div ref={togglesRef} className={styles.toggles}>
           <Select
             ariaLabel={t('chatModel')}
             className={styles.compactSelect}
             value={model ?? provider.defaultModel}
-            options={modelOptions(providerId, modelGroup)}
+            options={modelOptions(providerId, fetchedModels)}
             onChange={setModel}
           />
-          {groups.length > 1 ? (
-            <Select
-              ariaLabel={t('chatModelGroup')}
-              className={styles.compactSelect}
-              value={modelGroup}
-              options={[
-                { value: ALL_MODEL_GROUPS, label: t('modelGroupAll') },
-                ...groups.map((group) => ({ value: group, label: group })),
-              ]}
-              onChange={setModelGroup}
-            />
-          ) : null}
+          <Select
+            ariaLabel={t('chatModelGroup')}
+            className={styles.compactSelect}
+            value={providerId}
+            options={PROVIDER_OPTIONS}
+            onChange={setProviderId}
+          />
           <Select
             ariaLabel={t('chatEffort')}
             className={styles.compactEffort}
@@ -320,6 +360,18 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
               </button>
             </Tooltip>
           ) : null}
+          <Tooltip content={t('swarmModeTooltip')}>
+            <button
+              type="button"
+              className={clsx(styles.toggle, swarm && styles.selected)}
+              aria-label={t('swarmMode')}
+              aria-pressed={swarm}
+              onClick={() => setSwarm(!swarm)}
+            >
+              <IconSwarmOutline16 />
+              <span className={styles.toggleLabel}>{t('swarmMode')}</span>
+            </button>
+          </Tooltip>
         </div>
         <div className={styles.right}>
           <IconButton
@@ -358,17 +410,15 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
               }}
             />
           ) : null}
-          {/* 仅 DeepSeek 提供 Anthropic 兼容的 Files API */}
-          {provider.files ? (
-            <IconButton
-              size="m"
-              tone="primary"
-              icon={<IconPaperclipOutline16 />}
-              tooltip={t('uploadFile')}
-              disabled={importingHistory}
-              onClick={() => ensureApiKey() && fileInputRef.current?.click()}
-            />
-          ) : null}
+          {/* 所有厂商都能加附件：有 Files API 的走上传，其余走内联 */}
+          <IconButton
+            size="m"
+            tone="primary"
+            icon={<IconPaperclipOutline16 />}
+            tooltip={t('uploadFile')}
+            disabled={importingHistory}
+            onClick={() => ensureApiKey() && fileInputRef.current?.click()}
+          />
           <input
             ref={fileInputRef}
             type="file"
