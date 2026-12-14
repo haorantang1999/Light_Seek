@@ -1,9 +1,9 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "QingYan",
-  "mainBinaryName": "qingyan",
+  "productName": "Light_Seek",
+  "mainBinaryName": "Light_Seek",
   "version": "0.1.4",
-  "identifier": "com.qingyan.chat",
+  "identifier": "com.lightseek.chat",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:8090",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "轻言",
+        "title": "Light_Seek",
         "width": 1000,
         "height": 720,
         "minWidth": 800,

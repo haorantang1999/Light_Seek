@@ -1,4 +1,4 @@
-# 轻言（QingYan）变更说明
+# Light_Seek 变更说明
 
 基于 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT License）二次开发，遵循「能不改就不改」。
 
@@ -9,8 +9,8 @@
 | `src/services/api/client.ts` | `API_ORIGIN` 从构建期注入的 `__API_ORIGIN__` 改为运行时读取 `DEFAULT_PROVIDER.apiOrigin` | 让 API 地址有唯一来源，改配置文件即可切换厂商，不再依赖构建参数 |
 | `src/services/chat/store.ts` | `MODEL` 常量改为读取 `DEFAULT_PROVIDER.defaultModel` | 同上，默认模型也不该散落在代码里 |
 | `src/components/settings/SettingsDialog.tsx` | 通用设置新增只读「模型来源」；数据管理新增 API Key 隐私提示 | MVP 只需让用户看到当前模型来源；桌面端需明示 Key 只存本机 |
-| `src/i18n/zh.ts` | `appName` 改为「轻言」；新增 2 条文案 | 品牌替换；新增设置项需要文案 |
-| `src/i18n/en.ts` | `appName` 改为「QingYan」；新增 2 条文案 | 同上 |
+| `src/i18n/zh.ts` | `appName` 改为「Light_Seek」；新增 2 条文案 | 品牌替换；新增设置项需要文案 |
+| `src/i18n/en.ts` | `appName` 改为「Light_Seek」；新增 2 条文案 | 同上 |
 
 新增文件 `src/config/providers.ts`（Provider 配置，不计入改动预算）。
 
@@ -22,17 +22,17 @@ localStorage / IndexedDB 的 `chat-demo` 键名保持原样，避免既有用户
 | 文件 | 改动 | 为什么 |
 | --- | --- | --- |
 | `src-tauri/**` | 新增 Tauri v2 桌面外壳（`pnpm tauri init` 生成后按规格调整） | 把静态产物打成 Windows exe |
-| `src-tauri/tauri.conf.json` | productName `QingYan`、identifier `com.qingyan.chat`、mainBinaryName `qingyan`、窗口 1000×720（最小 800×600）、标题「轻言」、frontendDist `../dist`、devUrl `http://localhost:8090` | 按产品规格配置 |
+| `src-tauri/tauri.conf.json` | productName `Light_Seek`、identifier `com.lightseek.chat`、mainBinaryName `Light_Seek`、窗口 1000×720（最小 800×600）、标题「Light_Seek」、frontendDist `../dist`、devUrl `http://localhost:8090` | 按产品规格配置 |
 | `src-tauri/.cargo/config.toml` | 配置本机 HTTP 代理 | 拉取 crates.io 依赖需要（仅本机生效，不应提交） |
 | `package.json` | 新增 `tauri:dev` / `tauri:build` 脚本；`build` 脚本改为 `cross-env NODE_ENV=production rspack build`；name/description 换品牌 | 原 `rm -rf dist && NODE_ENV=production ...` 是 POSIX 语法，在 Windows 的 pnpm（cmd）下直接报错；`output.clean` 已负责清空 dist，故移除 `rm` |
 | `package.json` | 新增 devDependency `cross-env` | 跨平台设置环境变量，不升级任何既有依赖 |
-| `src/index.html` | `<title>` 与 `meta description` 改为「轻言 — 打开即聊，模型随选」 | 品牌替换 |
+| `src/index.html` | `<title>` 与 `meta description` 改为「Light_Seek — 打开即聊，模型随选」 | 品牌替换 |
 
 ## 三、文档
 
 | 文件 | 改动 |
 | --- | --- |
-| `README.md` / `README.zh-CN.md` | 改为轻言的产品描述，注明二开来源与 MIT 许可，新增已知限制 |
+| `README.md` / `README.zh-CN.md` | 改为 Light_Seek 的产品描述，注明二开来源与 MIT 许可，新增已知限制 |
 | `LICENSE` | **未改动**，保留原 `Copyright (c) 2026 DeepSeek` |
 
 ## 四、未来加新厂商只需要动哪个文件
@@ -57,7 +57,7 @@ export const DEFAULT_PROVIDER_ID = 'deepseek'
 
 ## 六、运行依赖
 
-轻言依赖 **WebView2 Runtime**（Windows 10/11 系统自带；Tauri 打包的安装包会在缺失时引导安装）。
+Light_Seek 依赖 **WebView2 Runtime**（Windows 10/11 系统自带；Tauri 打包的安装包会在缺失时引导安装）。
 
 注意：在本机用 AI 编码工具（如 WorkBuddy）的终端启动 exe 时，窗口会**白屏**——这类工具会向子进程注入沙箱 DLL，
 `msedgewebview2.exe` 加载后未通过 Microsoft 签名级别校验，被 Code Integrity 阻止，渲染进程无法创建。

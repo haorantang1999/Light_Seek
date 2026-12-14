@@ -1,17 +1,17 @@
-# 轻言（QingYan）开发交接文档
+# Light_Seek 开发交接文档
 
 面向接手本项目的开发者。读完这一篇应当能独立完成构建、定位代码、做常见改动并验证。
 
 ## 一、项目定位
 
-轻言是基于 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT）二次开发的 Windows 桌面 AI 聊天应用。
+Light_Seek 是基于 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT）二次开发的 Windows 桌面 AI 聊天应用。
 上游提供完整的聊天 UI、流式逻辑、Markdown 渲染与会话存储；二开只做三件事：**Tauri v2 加壳**、**品牌替换**、**多厂商适配层**。
 
 设计原则是「能不改就不改」——上游的 SSE 解析、会话存储、消息分支逻辑一行未动，改动集中在协议适配与配置层。
 
 | 项 | 值 |
 | --- | --- |
-| 仓库位置 | `F:/Automation/Qing_Yan_Chat/qingyan-chat` |
+| 仓库位置 | `F:/Automation/Light_Seek` |
 | 技术栈 | React 18 + TypeScript + zustand + rspack；Tauri v2 + Rust |
 | 许可证 | MIT（保留上游 `Copyright (c) 2026 DeepSeek`） |
 | 版本 | 0.1.4 |
@@ -21,7 +21,7 @@
 | 功能 | 状态 |
 | --- | --- |
 | Tauri 桌面外壳 | 完成 |
-| 品牌替换（轻言 / QingYan） | 完成 |
+| 品牌替换（Light_Seek） | 完成 |
 | 五家厂商接入（DeepSeek / MiniMax / Kimi / Qwen / GLM） | 完成，设置页可切换 |
 | 模型选择 + 思考强度（低/中/高/最高） | 完成，聊天框内 |
 | 厂商分组筛选（应对单端点返回上百个模型） | 完成 |
@@ -61,9 +61,9 @@ pnpm 通过 corepack 激活，Rust 在 `~/.cargo/bin`，git 唯一可用的是 `
 
 ### 产物路径
 
-- `src-tauri/target/release/qingyan.exe`（约 16.6 MB）
-- `src-tauri/target/release/bundle/nsis/QingYan_0.1.4_x64-setup.exe`（约 5.15 MiB）
-- `src-tauri/target/release/bundle/msi/QingYan_0.1.4_x64_en-US.msi`（约 6.80 MiB）
+- `src-tauri/target/release/Light_Seek.exe`（约 16.6 MB）
+- `src-tauri/target/release/bundle/nsis/Light_Seek_0.1.4_x64-setup.exe`（约 5.15 MiB）
+- `src-tauri/target/release/bundle/msi/Light_Seek_0.1.4_x64_en-US.msi`（约 6.80 MiB）
 
 ### 构建时容易踩的坑
 
@@ -223,7 +223,7 @@ Get-WinEvent -LogName 'Microsoft-Windows-CodeIntegrity/Operational' -MaxEvents 5
 
 | 项 | 当前值 |
 | --- | --- |
-| 工作区根 | `F:/Automation/Qing_Yan_Chat/qingyan-chat` |
+| 工作区根 | `F:/Automation/Light_Seek` |
 | remote `origin` | `https://github.com/deepseek-ai/chat-demo.git` ← **指向 DeepSeek 上游** |
 | 当前分支 | `main`，跟踪 `origin/main` |
 | 提交历史 | 只有 1 个：`cdf9617 chore: release v0.1.4`（clone 时的上游提交） |
@@ -238,9 +238,9 @@ Get-WinEvent -LogName 'Microsoft-Windows-CodeIntegrity/Operational' -MaxEvents 5
 export PATH="/c/Program Files/Git/cmd:/usr/bin:/bin:/c/Windows/System32:/c/Windows:$PATH"
 
 # 1. 先把当前工作提交到本地分支，保住成果
-git checkout -b qingyan-dev
+git checkout -b Light_Seek-dev
 git add -A
-git commit -m "feat: 轻言二开（多厂商适配、Tauri 外壳、主题色、提示词增强）"
+git commit -m "feat: Light_Seek 二开（多厂商适配、Tauri 外壳、主题色、提示词增强）"
 
 # 2. 改 remote 到自己的仓库（没有就先移除，避免误推上游）
 git remote remove origin

@@ -1,4 +1,4 @@
-# 轻言 (QingYan)
+# Light_Seek
 
 English | [简体中文](README.zh-CN.md)
 
@@ -9,7 +9,7 @@ A Windows desktop AI chat app that opens straight into a conversation. DeepSeek 
 
 ## Install and use
 
-Double-click `qingyan.exe` (or the installer). No installation and no backend service are required.
+Double-click `Light_Seek.exe` (or the installer). No installation and no backend service are required.
 
 1. On first launch, open Settings → Data and enter your DeepSeek API key.
 2. Save it and start chatting. The API key and settings stay on your machine; conversations are stored in local IndexedDB.
@@ -44,7 +44,7 @@ pnpm tauri:build   # Build the frontend into dist/, then produce the exe and ins
 
 Artifacts:
 
-- Executable: `src-tauri/target/release/qingyan.exe`
+- Executable: `src-tauri/target/release/Light_Seek.exe`
 - Installers: `src-tauri/target/release/bundle/`
 
 ## Adding a provider

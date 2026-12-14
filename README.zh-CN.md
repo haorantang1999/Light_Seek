@@ -1,4 +1,4 @@
-# 轻言（QingYan）
+# Light_Seek
 
 [English](README.md) | 简体中文
 
@@ -9,7 +9,7 @@
 
 ## 安装与使用
 
-双击 `qingyan.exe`（或安装包）即可运行，无需安装、无需后端服务。
+双击 `Light_Seek.exe`（或安装包）即可运行，无需安装、无需后端服务。
 
 1. 首次启动后打开「设置 → 数据管理」，填写 DeepSeek API Key。
 2. 保存后即可开始聊天。API Key 与设置存在本机，会话存在本机 IndexedDB。
@@ -44,7 +44,7 @@ pnpm tauri:build   # 先构建前端到 dist/，再产出 exe 与安装包
 
 产物位置：
 
-- 可执行文件：`src-tauri/target/release/qingyan.exe`
+- 可执行文件：`src-tauri/target/release/Light_Seek.exe`
 - 安装包：`src-tauri/target/release/bundle/`
 
 ## 接入新厂商

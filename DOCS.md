@@ -22,7 +22,7 @@
 
 ### 项目外的记忆文件
 
-`F:/Automation/Qing_Yan_Chat/.workbuddy/memory/` 下有两个文件，记录了开发过程中的决策依据与踩坑细节：
+`F:/Automation/Light_Seek/.workbuddy/memory/` 下有两个文件，记录了开发过程中的决策依据与踩坑细节：
 
 | 文件 | 内容 |
 | --- | --- |
@@ -51,7 +51,7 @@
 ## 三、代码地图
 
 ```
-qingyan-chat/
+Light_Seek/
 ├── src/
 │   ├── config/providers.ts        ★ 多厂商配置的唯一来源（加厂商只改这里）
 │   ├── services/

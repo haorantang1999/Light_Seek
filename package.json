@@ -1,7 +1,7 @@
 {
-  "name": "qingyan-chat",
+  "name": "Light_Seek",
   "version": "0.1.4",
-  "description": "轻言 —— 打开即聊的 Windows 桌面 AI 聊天。",
+  "description": "Light_Seek —— 打开即聊的 Windows 桌面 AI 聊天。",
   "license": "MIT",
   "private": true,
   "type": "module",
