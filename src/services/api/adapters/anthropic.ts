@@ -150,6 +150,37 @@ export async function* streamAnthropicEndpoint(
   if (!response.body || !contentType.includes('text/event-stream')) {
     throw await readErrorResponse(response, 'protocol', '')
   }
+  // 标准 Anthropic web_search 在 content_block_start 时 input 常为 {}，
+  // 真实 query 通过后续 input_json_delta 分片到达；此处按 index 暂存，在 block_stop 时拼齐后再下发。
+  const pendingWebSearch = new Map<number, { block: Record<string, unknown>; partialJson: string }>()
+
+  const isEmptyWebSearchStart = (
+    payload: unknown
+  ): payload is { type: 'content_block_start'; index: number; content_block: Record<string, unknown> } => {
+    if (!payload || typeof payload !== 'object') {
+      return false
+    }
+    const rec = payload as Record<string, unknown>
+    if (rec.type !== 'content_block_start' || typeof rec.index !== 'number') {
+      return false
+    }
+    const block = rec.content_block
+    if (!block || typeof block !== 'object') {
+      return false
+    }
+    const b = block as Record<string, unknown>
+    if (b.type !== 'server_tool_use' || b.name !== 'web_search') {
+      return false
+    }
+    const input = b.input
+    return (
+      !input ||
+      (typeof input === 'object' &&
+        !('query' in (input as Record<string, unknown>)) &&
+        !('queries' in (input as Record<string, unknown>)))
+    )
+  }
+
   for await (const { event: eventName, data } of readServerSentEvents(response.body, signal)) {
     let payload: unknown
     try {
@@ -166,6 +197,46 @@ export async function* streamAnthropicEndpoint(
     if (eventName === 'error') {
       const message = readErrorText(data) ?? ''
       throw new ApiError('stream', message, undefined, localMessageFor(message))
+    }
+    if (isEmptyWebSearchStart(payload)) {
+      pendingWebSearch.set(payload.index, { block: payload.content_block, partialJson: '' })
+      continue
+    }
+    if (payload && typeof payload === 'object') {
+      const rec = payload as Record<string, unknown>
+      if (rec.type === 'content_block_delta' && typeof rec.index === 'number') {
+        const pending = pendingWebSearch.get(rec.index)
+        const delta = rec.delta as Record<string, unknown> | undefined
+        if (pending && delta?.type === 'input_json_delta' && typeof delta.partial_json === 'string') {
+          pending.partialJson += delta.partial_json
+          continue
+        }
+      }
+      if (rec.type === 'content_block_stop' && typeof rec.index === 'number') {
+        const pending = pendingWebSearch.get(rec.index)
+        if (pending) {
+          pendingWebSearch.delete(rec.index)
+          let mergedInput: Record<string, unknown> = {}
+          try {
+            const parsed: unknown = JSON.parse(pending.partialJson)
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              mergedInput = parsed as Record<string, unknown>
+            }
+          } catch {
+            // JSON 不完整时按空 query 降级，仍保留搜索块以便关联搜索结果
+          }
+          const startEvent = readMessageEvent({
+            type: 'content_block_start',
+            index: rec.index,
+            content_block: { ...pending.block, input: mergedInput },
+          })
+          if (startEvent) {
+            yield startEvent
+          }
+          yield { type: 'content_block_stop', index: rec.index }
+          continue
+        }
+      }
     }
     const event = readMessageEvent(payload)
     if (!event) {

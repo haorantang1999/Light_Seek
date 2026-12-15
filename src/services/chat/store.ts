@@ -83,6 +83,61 @@ const serverTools = (search: boolean): CreateMessageRequest['tools'] => {
 /** 允许自动补标题的请求；手动重命名后取消本轮标题写入，包含主动清空标题的情况。 */
 const titleRequests = new Set<AbortController>()
 
+/** 非 DeepSeek 厂商的自动标题生成（后台静默执行，失败不阻塞主回复，不覆盖用户手动重命名） */
+const TITLE_SYSTEM =
+  '根据用户的提问生成一个简短的对话标题。要求：使用与提问相同的语言，不超过 15 个字（英文不超过 6 个词），不要加引号、书名号或标点符号，只输出标题本身。'
+
+const triggerFallbackTitle = (
+  sessionId: string,
+  providerId: string,
+  model: string,
+  apiKey: string,
+  questionText: string,
+  answerText: string
+) => {
+  const prompt = questionText.trim().slice(0, 300)
+  if (!prompt || !apiKey) {
+    return
+  }
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), 15000)
+  const input = answerText.trim()
+    ? `问题：${prompt}\n回答摘要：${answerText.trim().slice(0, 200)}`
+    : prompt
+  void completeOnce(TITLE_SYSTEM, input, ac.signal, 'low', {
+    model,
+    providerId,
+    apiKey,
+    sessionId,
+    purpose: 'title',
+  })
+    .then((raw) => {
+      const cleaned = raw
+        .replace(/^["'「『《【\s]+|["'」』》】。.!?？\s]+$/g, '')
+        .replace(/\s+/g, ' ')
+        .slice(0, 40)
+        .trim()
+      if (!cleaned || deletingSessions.has(sessionId) || get().importingHistory) {
+        return
+      }
+      let updated = false
+      updateSession(sessionId, (session) => {
+        if (session.title) {
+          return session
+        }
+        updated = true
+        return { ...session, title: cleaned }
+      })
+      if (updated) {
+        persist(sessionId)
+      }
+    })
+    .catch(() => {
+      // 标题生成失败不影响主对话
+    })
+    .finally(() => clearTimeout(timer))
+}
+
 type ChatState = {
   ready: boolean
   initError: boolean
@@ -1496,6 +1551,12 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       }
     }
   } finally {
+    const needsFallbackTitle =
+      reply.status === 'done' &&
+      !getProvider(providerId).deepseekExtensions &&
+      titleRequests.has(controller) &&
+      !controller.signal.aborted &&
+      !get().importingHistory
     titleRequests.delete(controller)
     streamFlushes.delete(sessionId)
     cancelAnimationFrame(frame)
@@ -1506,5 +1567,20 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       ),
     }))
     persist(sessionId)
+    if (needsFallbackTitle) {
+      const modelId =
+        reply.model ??
+        (providerId === useSettings.getState().providerId
+          ? currentModel()
+          : getProvider(providerId).defaultModel)
+      triggerFallbackTitle(
+        sessionId,
+        providerId,
+        modelId,
+        readApiKey(),
+        request.question.content,
+        getReplyText(reply)
+      )
+    }
   }
 }

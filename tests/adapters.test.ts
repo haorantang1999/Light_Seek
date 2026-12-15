@@ -6,6 +6,7 @@ import {
   buildOpenAIBody,
   buildRequestContext,
   createAdapterForProvider,
+  createAnthropicAdapter,
   createOpenCodeGoAdapter,
   getAdapter,
   localMessageFor,
@@ -368,5 +369,57 @@ describe('Phase 1: OpenCode Go adapter, header isolation & model filtering', () 
     assert.equal(spec.recommendedApi, 'openai')
     assert.equal(spec.thinking, 'forced')
     assert.equal(spec.label, 'Persisted OpenAI')
+  })
+
+  it('assembles Anthropic web_search input_json_delta and single-object search errors', async () => {
+    const minimax = getProvider('minimax')
+    const mockFetch: typeof fetch = async () =>
+      sseResponse([
+        'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_s1","model":"MiniMax-M4"}}\n\n',
+        'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"srvtoolu_99","name":"web_search","input":{}}}\n\n',
+        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"query\\":\\""}}\n\n',
+        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"handcraft-llm-kernels\\"}"}}\n\n',
+        'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+        'event: content_block_start\ndata: {"type":"content_block_start","index":1,"content_block":{"type":"web_search_tool_result","tool_use_id":"srvtoolu_99","content":{"type":"web_search_tool_result_error","error_code":"unavailable"}}}\n\n',
+        'event: content_block_stop\ndata: {"type":"content_block_stop","index":1}\n\n',
+        'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null}}\n\n',
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+      ])
+    const adapter = createAnthropicAdapter(minimax, { fetcher: mockFetch })
+    const ac = new AbortController()
+    const events: MessageStreamEvent[] = []
+    for await (const ev of adapter.stream(
+      {
+        providerId: 'minimax',
+        modelId: 'MiniMax-M4',
+        apiKey: 'sk-mm',
+        sessionId: '',
+        userAgent: 'LightSeek/0.1.5',
+        appVersion: '0.1.5',
+      },
+      makeReq({ model: 'MiniMax-M4', search: true }),
+      ac.signal
+    )) {
+      events.push(ev)
+    }
+    const searchStart = events.find(
+      (e) => e.type === 'content_block_start' && e.content_block.type === 'server_tool_use'
+    )
+    assert.ok(searchStart && searchStart.type === 'content_block_start')
+    if (searchStart.content_block.type === 'server_tool_use') {
+      assert.deepEqual(searchStart.content_block.input, {
+        action: 'search',
+        query: 'handcraft-llm-kernels',
+        queries: ['handcraft-llm-kernels'],
+      })
+    }
+    const searchResult = events.find(
+      (e) => e.type === 'content_block_start' && e.content_block.type === 'web_search_tool_result'
+    )
+    assert.ok(searchResult && searchResult.type === 'content_block_start')
+    if (searchResult.content_block.type === 'web_search_tool_result') {
+      assert.equal(searchResult.content_block.content.length, 1)
+      assert.equal(searchResult.content_block.content[0].type, 'web_search_tool_result_error')
+    }
   })
 })

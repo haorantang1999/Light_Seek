@@ -49,13 +49,9 @@ const readBlock = (value: unknown): OutputBlockStart | null => {
       } as OutputBlockStart
     case 'server_tool_use': {
       const input = value.input
-      // Anthropic 标准的 web_search 服务端工具（MiniMax 等）：规范成内部使用的搜索块
-      if (
-        value.name === 'web_search' &&
-        isString(value.id) &&
-        isRecord(input) &&
-        (isString(input.query) || Array.isArray(input.queries))
-      ) {
+      // Anthropic 标准的 web_search 服务端工具（MiniMax 等）：规范成内部使用的搜索块；
+      // 流式 content_block_start 时 input 可能为空对象 {}，由后续 input_json_delta 补齐。
+      if (value.name === 'web_search' && isString(value.id) && isRecord(input)) {
         const queries = Array.isArray(input.queries) ? input.queries.filter(isString) : []
         const query = isString(input.query) ? input.query : ''
         if (queries.length === 0 && query) {
@@ -104,18 +100,19 @@ const readBlock = (value: unknown): OutputBlockStart | null => {
       break
     }
     case 'web_search_tool_result':
-      // Anthropic 标准的 web_search_tool_result（不带 kind，结果项用 content 字段）
+      // Anthropic 标准的 web_search_tool_result（不带 kind；结果项用 content，失败时可能是单个错误对象）
       if (
         value.kind === undefined &&
         isString(value.tool_use_id) &&
-        Array.isArray(value.content)
+        (Array.isArray(value.content) || isRecord(value.content))
       ) {
+        const items = Array.isArray(value.content) ? value.content : [value.content]
         return {
           ...value,
           type: 'web_search_tool_result',
           tool_use_id: value.tool_use_id,
           kind: 'search',
-          content: value.content.flatMap((item) => {
+          content: items.flatMap((item) => {
             if (!isRecord(item)) {
               return []
             }
