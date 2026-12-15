@@ -71,7 +71,9 @@ describe('Phase 1: Anthropic wire body & 5-provider regression', () => {
     assert.equal(m4Wire.title, undefined)
     assert.match(String(m4Wire.system), /Today is 2026-12-15/)
     assert.equal((m4Wire.messages as unknown[]).length, 1)
-    assert.deepEqual(m4Wire.tools, [{ type: 'web_search_20250305', name: 'web_search' }])
+    assert.deepEqual(m4Wire.tools, [
+      { type: 'web_search_20250305', name: 'web_search', max_uses: 20 },
+    ])
 
     const m3Wire = buildAnthropicWireBody(
       minimax,

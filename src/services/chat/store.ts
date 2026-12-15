@@ -15,6 +15,7 @@ import {
   useUploads,
 } from '../attachments.js'
 import { modelSupportsVision, useSettings } from '../settings.js'
+import { prefetchUrlsContext } from '../urlPrefetch.js'
 import { appendBranch, getVisibleMessages, normalizeSession, selectVersion } from './branches.js'
 import * as db from './db.js'
 import {
@@ -1451,9 +1452,18 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         reply = { ...reply, latestReminder }
         updateReply(sessionId, reply)
         persist(sessionId)
+        // 非 DeepSeek 厂商无服务端读链接工具；若用户消息含公网 URL（如 GitHub 仓库），
+        // 客户端自动预抓取网页正文并仅注入本次请求，不改动已落库的用户原消息。
+        const urlContext =
+          !prepared.prefix && !getProvider(providerId).deepseekExtensions
+            ? await prefetchUrlsContext(prepared.question.content, controller.signal)
+            : ''
+        const questionForRequest = urlContext
+          ? { ...prepared.question, content: `${prepared.question.content}\n\n${urlContext}` }
+          : prepared.question
         const messages = toRequestMessages(
           prepared.history,
-          prepared.question,
+          questionForRequest,
           prepared.prefix,
           initial.thinking ?? false,
           latestReminder

@@ -99,7 +99,7 @@ export const buildAnthropicWireBody = (
     body.search === true &&
     modelSupportsSearch(provider.id, rest.model)
   ) {
-    wire.tools = [{ type: 'web_search_20250305', name: 'web_search' }]
+    wire.tools = [{ type: 'web_search_20250305', name: 'web_search', max_uses: 20 }]
   }
   return wire
 }
