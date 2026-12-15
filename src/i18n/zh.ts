@@ -76,6 +76,10 @@ export const zh = {
   replyModelNotFound: '该模型不存在或已下线，请重新选择模型',
   replyContextTooLong: '本轮对话超出了模型上下文长度，请新建对话或精简提问后重试',
   replyTimeout: '请求超时，请检查网络后重试',
+  replyGoMissingSession: 'OpenCode Go 请求缺少会话标识，请新建对话或重试',
+  replyGoEntitlementError:
+    '当前模型不在你的 OpenCode Go 订阅权限内（或不支持免费模型），请切换已包含的模型后重试',
+  replyGoQuotaExceeded: 'OpenCode Go 当前周期额度已用尽或触发限流，请稍后再试或切换其他模型',
   replyRequestFailed: '请求失败（HTTP {status}）',
   replyUnexpectedResponse: '服务端返回了无法识别的内容，请稍后重试',
   unknownError: '未知错误',
@@ -98,6 +102,7 @@ export const zh = {
   settingsTtsVoiceStella: '海星（女声）',
   settingsTtsVoiceTide: '暗潮（男声）',
   settingsProvider: '模型来源',
+  providerExperimentalHint: '实验性 BYOK 接入（非官方支持，可能受限于订阅额度与风控策略）',
   settingsFetchModels: '一键获取模型',
   settingsFetchingModels: '正在获取…',
   settingsFetchModelsHint: '从官方接口拉取可用模型并写入配置',

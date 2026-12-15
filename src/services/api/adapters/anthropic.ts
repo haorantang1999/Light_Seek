@@ -1,0 +1,342 @@
+import {
+  isChatModel,
+  modelSpecsFor,
+  modelSupportsSearch,
+  modelSupportsServerTools,
+  modelThinkingMode,
+  type ProviderConfig,
+} from '../../../config/providers.js'
+import { readMessageEvent } from '../parseEvent.js'
+import { readServerSentEvents } from '../sse.js'
+import type { CreateMessageRequest, MessageParam, MessageStreamEvent } from '../types.js'
+import {
+  ApiError,
+  authHeaders,
+  extractModelList,
+  isErrorPayload,
+  localMessageFor,
+  readBodyMessage,
+  readErrorResponse,
+  readErrorText,
+  sendRequest,
+} from './http.js'
+import type {
+  Channel,
+  CompleteRequest,
+  CompleteResult,
+  HttpFetcher,
+  ModelSpec,
+  ProviderAdapter,
+  RequestContext,
+} from './types.js'
+
+/** 引用 Files API 上传的图片、调用 Anthropic 兼容 Files API 时必须携带 */
+export const FILES_BETA = 'files-api-2025-04-14'
+
+export const anthropicBase = (apiOrigin: string): string => `${apiOrigin}/anthropic/v1`
+
+export const hasFileReference = (body: CreateMessageRequest): boolean =>
+  body.messages.some(
+    (message) =>
+      typeof message.content !== 'string' &&
+      message.content.some(
+        (block) =>
+          (block.type === 'image' || block.type === 'document') && block.source.type === 'file'
+      )
+  )
+
+/**
+ * 把内部请求体转成 Anthropic Messages API 线上格式。
+ * DeepSeek 扩展字段（safety_check / title / deepseek_* 工具 / latest_reminder 角色）
+ * 仅在 deepseekExtensions 为 true 时保留；其余厂商折叠 latest_reminder 到 system。
+ */
+export const buildAnthropicWireBody = (
+  provider: ProviderConfig,
+  body: CreateMessageRequest
+): Record<string, unknown> => {
+  const { effort, messages, system, ...rest } = body
+  let wireSystem = system
+  let wireMessages = messages
+  if (!provider.deepseekExtensions) {
+    const reminders = messages.filter(
+      (message): message is Extract<MessageParam, { role: 'latest_reminder' }> =>
+        message.role === 'latest_reminder'
+    )
+    if (reminders.length > 0) {
+      wireSystem = [system, ...reminders.map((message) => message.content)].join('\n\n')
+      wireMessages = messages.filter((message) => message.role !== 'latest_reminder')
+    }
+  }
+  const wire: Record<string, unknown> = {
+    model: rest.model,
+    // 蜂群成员不带 system prompt，空值不下发，避免个别接口拒绝空 system
+    ...(wireSystem ? { system: wireSystem } : {}),
+    messages: wireMessages,
+    max_tokens: provider.maxTokens,
+  }
+  // 只有可开关思考的模型才下发 thinking；强制思考模型传 disabled 会被拒绝
+  if (modelThinkingMode(provider.id, rest.model) === 'toggle') {
+    wire.thinking = rest.thinking
+  }
+  if (effort) {
+    const value = provider.effortMap[effort]
+    if (provider.effortField === 'output_config') {
+      wire.output_config = { effort: value }
+    } else {
+      wire.reasoning_effort = value
+    }
+  }
+  if (provider.deepseekExtensions) {
+    wire.safety_check = rest.safety_check
+    if (modelSupportsServerTools(provider.id, rest.model)) {
+      wire.tools = rest.tools
+      if (rest.title) {
+        wire.title = rest.title
+      }
+    }
+  } else if (
+    provider.search === 'anthropic' &&
+    body.search === true &&
+    modelSupportsSearch(provider.id, rest.model)
+  ) {
+    wire.tools = [{ type: 'web_search_20250305', name: 'web_search' }]
+  }
+  return wire
+}
+
+const parseBasicModels = (payload: unknown, provider: ProviderConfig): ModelSpec[] => {
+  const seen = new Set<string>()
+  const specs: ModelSpec[] = []
+  for (const item of extractModelList(payload)) {
+    let id = ''
+    if (typeof item === 'string') {
+      id = item.trim()
+    } else if (item && typeof item === 'object') {
+      const record = item as Record<string, unknown>
+      const raw = record.id ?? record.model ?? record.name
+      if (typeof raw === 'string') {
+        id = raw.trim()
+      }
+    }
+    if (!id || seen.has(id) || !isChatModel(id)) {
+      continue
+    }
+    seen.add(id)
+    specs.push({
+      id,
+      label: id,
+      context: 128000,
+      output: provider.maxTokens,
+      inputModalities: ['text', 'image', 'pdf'],
+      thinking: modelThinkingMode(provider.id, id),
+      search: modelSupportsSearch(provider.id, id) ? (provider.search ?? 'none') : 'none',
+      tools: provider.deepseekExtensions ? modelSupportsServerTools(provider.id, id) : false,
+      source: 'fetched',
+    })
+  }
+  return specs
+}
+
+export type AnthropicAdapterOptions = {
+  fetcher?: HttpFetcher
+  extraHeaders?: (ctx: RequestContext) => Record<string, string>
+}
+
+/** 消费 Anthropic Messages SSE 流并产出事件 */
+export async function* streamAnthropicEndpoint(
+  url: string,
+  headers: Record<string, string>,
+  wireBody: Record<string, unknown>,
+  channel: Channel,
+  signal: AbortSignal,
+  fetcher?: HttpFetcher
+): AsyncGenerator<MessageStreamEvent> {
+  const response = await sendRequest(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      },
+      body: JSON.stringify({ ...wireBody, stream: true }),
+      signal,
+    },
+    channel,
+    fetcher
+  )
+  const contentType = response.headers.get('Content-Type') ?? ''
+  if (!response.body || !contentType.includes('text/event-stream')) {
+    throw await readErrorResponse(response, 'protocol', '')
+  }
+  for await (const { event: eventName, data } of readServerSentEvents(response.body, signal)) {
+    let payload: unknown
+    try {
+      payload = JSON.parse(data)
+    } catch {
+      if (eventName !== 'error') {
+        continue
+      }
+    }
+    if (isErrorPayload(payload)) {
+      const message = readBodyMessage(payload) ?? ''
+      throw new ApiError('stream', message, undefined, localMessageFor(message))
+    }
+    if (eventName === 'error') {
+      const message = readErrorText(data) ?? ''
+      throw new ApiError('stream', message, undefined, localMessageFor(message))
+    }
+    const event = readMessageEvent(payload)
+    if (!event) {
+      continue
+    }
+    yield event
+    if (event.type === 'message_stop') {
+      return
+    }
+  }
+  throw new ApiError('interrupted', '')
+}
+
+/** 一次性 Anthropic Messages 请求 */
+export const completeAnthropicEndpoint = async (
+  url: string,
+  headers: Record<string, string>,
+  wireBody: Record<string, unknown>,
+  channel: Channel,
+  signal: AbortSignal,
+  fetcher?: HttpFetcher
+): Promise<CompleteResult> => {
+  const response = await sendRequest(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(wireBody),
+      signal,
+    },
+    channel,
+    fetcher
+  )
+  const data = (await response.json().catch(() => null)) as {
+    content?: { type: string; text?: string }[]
+  } | null
+  if (!Array.isArray(data?.content)) {
+    throw new ApiError('protocol', { key: 'replyUnexpectedResponse' })
+  }
+  return {
+    text: data.content
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text ?? '')
+      .join('')
+      .trim(),
+  }
+}
+
+export const createAnthropicAdapter = (
+  provider: ProviderConfig,
+  options: AnthropicAdapterOptions = {}
+): ProviderAdapter => {
+  const channel: Channel = provider.channel ?? 'rust'
+  const base = anthropicBase(provider.apiOrigin)
+
+  const buildHeaders = (ctx: RequestContext, beta = false): Record<string, string> => ({
+    ...authHeaders(provider.auth, ctx.apiKey),
+    ...(beta ? { 'anthropic-beta': FILES_BETA } : {}),
+    ...(options.extraHeaders ? options.extraHeaders(ctx) : {}),
+  })
+
+  return {
+    id: provider.id,
+    label: provider.label,
+    channel,
+    auth: provider.auth,
+    models: modelSpecsFor(provider.id),
+    buildHeaders: (ctx) => buildHeaders(ctx, false),
+
+    async listModels({ apiKey = '', signal }) {
+      if (!provider.modelsUrl) {
+        throw new ApiError('http', { key: 'modelsUnsupportedByProvider' })
+      }
+      const response = await sendRequest(
+        provider.modelsUrl,
+        {
+          method: 'GET',
+          headers: authHeaders(provider.auth, apiKey),
+          signal,
+        },
+        channel,
+        options.fetcher
+      )
+      const payload: unknown = await response.json().catch(() => null)
+      const models = parseBasicModels(payload, provider)
+      if (models.length === 0) {
+        throw new ApiError('protocol', { key: 'modelsEmptyResponse' })
+      }
+      return models
+    },
+
+    async verify(ctx, signal) {
+      await sendRequest(
+        `${base}/messages`,
+        {
+          method: 'POST',
+          headers: {
+            ...buildHeaders(ctx, false),
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: ctx.modelId || provider.defaultModel,
+            max_tokens: 1,
+            messages: [{ role: 'user', content: 'hi' }],
+          }),
+          signal,
+        },
+        channel,
+        options.fetcher
+      )
+    },
+
+    async *stream(ctx, body, signal) {
+      yield* streamAnthropicEndpoint(
+        `${base}/messages`,
+        buildHeaders(ctx, hasFileReference(body)),
+        buildAnthropicWireBody(provider, body),
+        channel,
+        signal,
+        options.fetcher
+      )
+    },
+
+    async completeOnce(ctx, req: CompleteRequest, signal) {
+      const files = req.files ?? []
+      const userContent =
+        files.length > 0 ? [...files, { type: 'text' as const, text: req.userText }] : req.userText
+      const hasFileRef = files.some(
+        (block) =>
+          (block.type === 'image' || block.type === 'document') && block.source.type === 'file'
+      )
+      const effortValue = provider.effortMap[req.effort]
+      return completeAnthropicEndpoint(
+        `${base}/messages`,
+        buildHeaders(ctx, hasFileRef),
+        {
+          model: ctx.modelId || provider.defaultModel,
+          max_tokens: provider.maxTokens,
+          system: req.system,
+          messages: [{ role: 'user', content: userContent }],
+          ...(provider.effortField === 'output_config'
+            ? { output_config: { effort: effortValue } }
+            : { reasoning_effort: effortValue }),
+        },
+        channel,
+        signal,
+        options.fetcher
+      )
+    },
+  }
+}

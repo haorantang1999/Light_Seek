@@ -1227,7 +1227,8 @@ const runSwarm = async (
               ...(wantsTitle && index === 0 ? { title: { enabled: true } } : {}),
             },
             controller.signal,
-            member.providerId
+            member.providerId,
+            { sessionId: `swarm:${sessionId}:${index}`, purpose: 'swarm_member' }
           )
           for await (const event of events) {
             if (
@@ -1298,6 +1299,8 @@ const runSwarm = async (
             files: toFileBlocks(prepared.question.files),
             providerId: roster.managerProvider,
             apiKey: apiKeys[roster.managerProvider] ?? '',
+            sessionId: `swarm:${sessionId}:manager`,
+            purpose: 'swarm_manager',
           }
         )
         if (!text.trim()) {
@@ -1418,7 +1421,8 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
             ...(titleRequests.has(controller) ? { title: { enabled: true } } : {}),
           },
           controller.signal,
-          providerId
+          providerId,
+          { sessionId, purpose: 'chat' }
         )
         const blockIndexes = new Map<number, number>()
         for await (const event of events) {

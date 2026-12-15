@@ -83,6 +83,12 @@ export const en = {
   replyContextTooLong:
     'This conversation exceeds the model context window. Start a new chat or shorten the prompt and retry.',
   replyTimeout: 'Request timed out. Check your network and retry.',
+  replyGoMissingSession:
+    'OpenCode Go request is missing a session ID. Start a new chat or retry.',
+  replyGoEntitlementError:
+    'This model is not included in your OpenCode Go subscription (or free models are blocked). Switch to an entitled model and retry.',
+  replyGoQuotaExceeded:
+    'OpenCode Go allowance exceeded or rate-limited. Wait for reset or switch to another model.',
   replyRequestFailed: 'Request failed (HTTP {status})',
   replyUnexpectedResponse: 'The server returned an unrecognized response. Please retry later.',
   unknownError: 'Unknown error',
@@ -105,6 +111,8 @@ export const en = {
   settingsTtsVoiceStella: 'Stella (female)',
   settingsTtsVoiceTide: 'Tide (male)',
   settingsProvider: 'Model provider',
+  providerExperimentalHint:
+    'Experimental BYOK adapter (unofficial; subject to subscription limits and rate policies)',
   settingsFetchModels: 'Fetch models',
   settingsFetchingModels: 'Fetching…',
   settingsFetchModelsHint: 'Pull the available models from the official API and save them to the configuration',

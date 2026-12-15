@@ -6,8 +6,15 @@
  * 因此 SSE 解析完全复用；差异集中在「请求体字段」与「能力」，由 client.ts 按本配置转换。
  */
 
-/** 统一的思考强度档位；各厂商实际取值见 effortMap */
-export type Effort = 'low' | 'medium' | 'high' | 'max'
+import type {
+  Channel,
+  Effort,
+  ModelSpec,
+  SearchMode,
+  ThinkingMode,
+} from '../services/api/adapters/types.js'
+
+export type { Effort, ModelSpec, ThinkingMode }
 
 /**
  * 非对话模型的 id 关键词：语音与实时、向量与重排、图像与视频生成、文字识别等。
@@ -68,6 +75,12 @@ export interface ModelConfig {
    * 缺省时按提供方配置推断（见 modelThinkingMode）。
    */
   thinking?: 'toggle' | 'forced'
+  /** 多协议厂商（如 OpenCode Go）按模型推荐的接口协议 */
+  recommendedApi?: 'anthropic' | 'openai'
+  /** 上下文窗口上限（token） */
+  context?: number
+  /** 输出上限（token） */
+  output?: number
 }
 
 export interface ProviderConfig {
@@ -108,6 +121,13 @@ export interface ProviderConfig {
     /** 统一档位映射到 thinking_budget；关闭思考时不下发 */
     thinkingBudget: Record<Effort, number>
   }
+  /**
+   * HTTP 通道：默认有 openai 走 browser，其余走 rust；
+   * 显式指定可表达「OpenAI 协议 + Rust 通道」（如 OpenCode Go）。
+   */
+  channel?: Channel
+  /** 是否为实验性 BYOK 接入（UI 展示风险与非官方提示） */
+  experimental?: boolean
   /**
    * 当前通道内置联网搜索的实现方式：
    * - deepseek：DeepSeek 服务端工具（deepseek_web_search）；
@@ -231,6 +251,28 @@ export const PROVIDERS: ProviderConfig[] = [
     deepseekExtensions: false,
     modelsUrl: 'https://open.bigmodel.cn/api/paas/v4/models',
   },
+  {
+    id: 'opencode-go',
+    label: 'OpenCode Go (Beta)',
+    apiOrigin: 'https://opencode.ai/inference/go',
+    defaultModel: 'kimi-k2.5',
+    enabled: true,
+    experimental: true,
+    channel: 'rust',
+    models: [
+      { id: 'kimi-k2.5', label: 'Kimi K2.5 (Go)', recommendedApi: 'anthropic' },
+      { id: 'glm-5', label: 'GLM-5 (Go)', recommendedApi: 'anthropic' },
+      { id: 'minimax-m2.5', label: 'MiniMax M2.5 (Go)', recommendedApi: 'anthropic' },
+    ],
+    auth: 'bearer',
+    effortField: 'output_config',
+    effortMap: { low: 'low', medium: 'medium', high: 'high', max: 'max' },
+    maxTokens: 32768,
+    files: false,
+    thinkingToggle: true,
+    deepseekExtensions: false,
+    modelsUrl: 'https://opencode.ai/inference/go/v1/models',
+  },
 ]
 
 export const DEFAULT_PROVIDER_ID = 'deepseek'
@@ -249,8 +291,6 @@ export const getProvider = (id: string): ProviderConfig =>
  */
 export const modelSupportsServerTools = (providerId: string, modelId: string): boolean =>
   getProvider(providerId).models.find((item) => item.id === modelId)?.serverTools !== false
-
-export type ThinkingMode = 'toggle' | 'forced' | 'none'
 
 /**
  * Qwen 通道只有 qwen3 及以上模型支持 enable_thinking / thinking_budget；
@@ -306,3 +346,35 @@ export const modelSupportsSearch = (providerId: string, modelId?: string): boole
       return false
   }
 }
+
+/** 将预置 ModelConfig 转为统一的 ModelSpec */
+export const getModelSpec = (providerId: string, modelId?: string): ModelSpec => {
+  const provider = getProvider(providerId)
+  const id = modelId ?? provider.defaultModel
+  const preset = provider.models.find((item) => item.id === id)
+  const searchMode: SearchMode = modelSupportsSearch(provider.id, id)
+    ? (provider.search ?? 'none')
+    : 'none'
+  const inputModalities: ModelSpec['inputModalities'] =
+    preset?.vision === false
+      ? ['text']
+      : provider.openai
+        ? ['text', 'image']
+        : ['text', 'image', 'pdf']
+  return {
+    id,
+    label: preset?.label ?? id,
+    context: preset?.context ?? 128000,
+    output: preset?.output ?? provider.maxTokens,
+    inputModalities,
+    thinking: modelThinkingMode(provider.id, id),
+    search: searchMode,
+    tools: provider.deepseekExtensions ? modelSupportsServerTools(provider.id, id) : false,
+    recommendedApi: preset?.recommendedApi ?? (provider.openai ? 'openai' : 'anthropic'),
+    source: preset ? 'preset' : 'fetched',
+  }
+}
+
+/** 获取指定提供方全部预置模型的 ModelSpec 列表 */
+export const modelSpecsFor = (providerId: string): ModelSpec[] =>
+  getProvider(providerId).models.map((item) => getModelSpec(providerId, item.id))

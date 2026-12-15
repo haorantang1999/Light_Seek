@@ -10,6 +10,7 @@
     "build": "cross-env NODE_ENV=production rspack build -c rspack.config.ts",
     "type": "tsc -p tsconfig.json",
     "lint": "oxlint src rspack.config.ts",
+    "test": "node --import ./tests/ts-loader.mjs --test tests/*.test.ts",
     "format": "oxfmt --write .",
     "tauri:dev": "tauri dev",
     "tauri:build": "pnpm build && tauri build"

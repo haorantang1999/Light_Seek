@@ -348,7 +348,11 @@ const ProviderSetting = () => {
   return (
     <SettingCell
       label={t('settingsProvider')}
-      description={provider.openai?.base ?? provider.apiOrigin}
+      description={
+        provider.experimental
+          ? `${provider.openai?.base ?? provider.apiOrigin} · ${t('providerExperimentalHint')}`
+          : (provider.openai?.base ?? provider.apiOrigin)
+      }
       status={null}
       action={
         <Select

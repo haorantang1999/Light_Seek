@@ -25,10 +25,10 @@
 | 项 | 值 |
 | --- | --- |
 | 仓库 | `F:\Automation\Light_Seek` |
-| 分支 | `light_seek-dev`（跟踪 `origin/light_seek-dev`） |
-| 当前 HEAD | `ef010e3`（docs: 重写开发交接文档…） |
+| 分支 | `refactor/01-adapter`（基于 `light_seek-dev` 的 `4d3eded` 切出） |
+| 基线提交 | `9be0800`（feat: 模型级思考/搜索能力与菜单定位修复）→ `4d3eded`（docs: 新增三接缝重构路径与交接文档） |
 | 版本 | `0.1.4`（`package.json` / `tauri.conf.json` / `Cargo.toml`） |
-| 工作区 | **不干净**：见下表；`.workbuddy/` 为未跟踪的项目记忆，按约定不提交 |
+| 工作区 | Phase 0 + Phase 1 已在 `refactor/01-adapter` 完成并提交；`.workbuddy/` 仍按约定不提交 |
 
 **截至本文生成时，存在 15 个文件的未提交改动（非本交接文档引入；另有本重构新增的 `REFACTOR_PATH.md`、`REFACTOR_HANDOVER.md` 与 `DOCS.md` 索引更新）**：
 
@@ -263,29 +263,27 @@ components/*  →  services/chat/store.ts（facade）  →  services/chat/runtim
 
 ## 6. 当前任务与下一步（建议执行顺序）
 
-### 6.1 立即（负责人/接手人一起）
+### 6.1 立即（已完成拍板）
 
-- [ ] 确认当前未提交改动的提交人/提交时机；提交后更新本文 1.2 的 HEAD/工作区状态。
-- [ ] 批准或修改 `REFACTOR_PATH.md` 的开放问题（第 10 节），特别是：Go 定位、测试框架、数据兼容底线、导出格式、Rust 命令许可。
-- [ ] 确定 Phase 1 负责人、评审人、分支名与时间盒（建议 1 周内出可评审版本）。
+- [x] 既有未提交改动已拆分为 `9be0800`（功能改动）与 `4d3eded`（重构文档），并切出 `refactor/01-adapter`。
+- [x] 开放问题已拍板：优先接入 OpenCode Go BYOK 实验性聊天（不向官方确认）、使用零依赖 `node --test`、仅在 Tauri 现有能力内加白名单不增 Rust command、严格向后兼容旧数据/ZIP v3、Phase 1 验收后可直接进入 Phase 2。
 
 ### 6.2 Phase 0（基线）
 
-- [ ] 备份用户数据 + 旧版归档样本；记录到交接记录。
-- [ ] 录制 CDP 基线场景（现有 `HANDOVER.md` 第六节场景 + 当前未提交的思考/搜索/菜单修复）。
-- [ ] 确定最小自动化方案（Vitest 或 `node --test` 或 fixture 脚本），至少覆盖：`modelThinkingMode`/`modelSupportsSearch`、`toWireBody`、`toOpenAIBody`、`toRequestMessages`、`applyEvent`。
-- [ ] 在仓库/临时 harness 留存基线脚本路径（不提交临时目录）。
+- [ ] 备份用户数据 + 旧版归档样本（需用户在真实应用内执行「设置 → 导出历史」留存样本）。
+- [x] 跑通 CDP mock 基线（零异常、DeepSeek、Qwen 关思考、OpenCode Go 流式与 403 本地化报错）。
+- [x] 落地零依赖 `node --test` 纯函数测试（`tests/ts-loader.mjs`、`tests/baseline.test.ts`、`tests/adapters.test.ts`，18/18 通过）。
 
-### 6.3 Phase 1（协议适配，第一周）
+### 6.3 Phase 1（协议适配，已完成代码与 mock 验收）
 
-- [ ] 新建 `services/api/adapters/types.ts`，落 `ModelSpec` / `RequestContext` / `ProviderAdapter`。
-- [ ] Anthropic adapter：迁移 `toWireBody`、Anthropic `streamMessage`、`completeOnce`、`verifyApiKey`、`fetchModels`；把 DeepSeek 扩展收进配置。
-- [ ] OpenAI 兼容 adapter：迁移 `toOpenAI*`、`streamOpenAI`；支持 Rust/browser 通道；迁移 Qwen 思考/搜索。
-- [ ] `providers.ts`/`client.ts` 改 facade；保留全部现导出；`store.ts` 暂不动。
-- [ ] 请求上下文/自定义头注入；`RequestContext` 传 `sessionId`（先只在 Go 使用）。
-- [ ] OpenCode Go BYOK adapter + Rust 白名单 + 实测；可选 Console 按量。
-- [ ] 回归：现有五家 + 当前未提交功能 + CDP 基线；静态检查与构建。
-- [ ] 更新 `REFACTOR_PATH.md` 的 Phase 1 结果与开放问题；提交/评审。
+- [x] 新建 `src/services/api/adapters/types.ts`，落 `ModelSpec` / `RequestContext` / `ProviderAdapter`。
+- [x] Anthropic adapter（`adapters/anthropic.ts`）：迁移 `buildAnthropicWireBody`、stream/completeOnce/verify/listModels；DeepSeek 扩展收进配置。
+- [x] OpenAI 兼容 adapter（`adapters/openai-compatible.ts`）：迁移 `toOpenAI*`、`buildOpenAIBody`、`streamOpenAIEndpoint`；支持 `rust` / `browser` 双通道与 Qwen 思考/搜索。
+- [x] `providers.ts` / `client.ts` 改为薄 facade；保留全部既有导出；`store.ts` 仅做 3 处 `sessionId` 透传，未拆内部实现。
+- [x] 请求上下文/自定义头注入；`x-opencode-session` 与 `User-Agent` 仅在 OpenCode Go 发送，不泄漏给其他厂商。
+- [x] OpenCode Go BYOK 实验性 adapter（`adapters/opencode-go.ts`）+ `src-tauri/capabilities/default.json` 白名单 + 本地化错误映射 + 设置页实验性提示。
+- [x] 静态检查（`tsc`、`oxlint`）、单测（18/18）、生产构建（`rspack build`）与 CDP mock 验证通过。
+- [ ] 待真实环境抽测：使用真实 OpenCode Go API Key 在 Tauri 桌面端实测 `tauri-plugin-http` 自定义 `User-Agent`、`x-opencode-session`、`/v1/models` 与 `/v1/usage`。
 
 ### 6.4 后续（Phase 2/3，评审通过后）
 
