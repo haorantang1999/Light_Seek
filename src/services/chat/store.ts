@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
 import { createId } from '../../utils/id.js'
-import { getProvider } from '../../config/providers.js'
+import { getProvider, modelSupportsSearch, modelThinkingMode } from '../../config/providers.js'
 import { ApiError, completeOnce, streamMessage } from '../api/client.js'
 import type { ChatModel, CreateMessageRequest, InlineData } from '../api/types.js'
 import { extractFileIds, getFileErrorCode, isRetryableApiError } from '../api/errors.js'
@@ -280,14 +280,16 @@ export const bindChatPersistence = () => {
 /** 按当前开关创建回复：深度思考对应 thinking，智能搜索控制 deepseek_web_search。 */
 const createReply = (): AssistantMessage => {
   const { thinking, search, providerId } = useSettings.getState()
+  const model = currentModel()
+  const thinkingMode = modelThinkingMode(providerId, model)
   return {
     id: createId(),
     role: 'assistant',
     createdAt: Date.now(),
-    model: currentModel(),
+    model,
     providerId,
-    thinking,
-    search,
+    thinking: thinkingMode === 'forced' ? true : thinkingMode === 'toggle' ? thinking : false,
+    search: modelSupportsSearch(providerId, model) ? search : false,
     prefix: true,
     status: 'pending',
     blocks: [],
@@ -1217,6 +1219,7 @@ const runSwarm = async (
               system: '',
               messages,
               thinking: { type: 'disabled' },
+              search: false,
               safety_check: SAFETY_CHECK,
               // 成员不开联网搜索，避免 N 份搜索开销；阅读链接沿用默认
               tools: serverTools(false),
@@ -1408,6 +1411,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
             system: SYSTEM_PROMPT,
             messages,
             thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
+            search: initial.search ?? false,
             safety_check: SAFETY_CHECK,
             tools: serverTools(initial.search ?? false),
             effort: useSettings.getState().effort,

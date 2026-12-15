@@ -45,6 +45,11 @@
   margin-left: 4px;
 }
 
+/* 菜单打开时即使鼠标移出会话行，也保留触发按钮，避免锚点消失导致浮层跑位 */
+.actionOpen {
+  display: flex;
+}
+
 .renameInput {
   box-sizing: border-box;
   width: 100%;

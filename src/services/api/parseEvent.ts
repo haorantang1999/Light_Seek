@@ -49,6 +49,28 @@ const readBlock = (value: unknown): OutputBlockStart | null => {
       } as OutputBlockStart
     case 'server_tool_use': {
       const input = value.input
+      // Anthropic 标准的 web_search 服务端工具（MiniMax 等）：规范成内部使用的搜索块
+      if (
+        value.name === 'web_search' &&
+        isString(value.id) &&
+        isRecord(input) &&
+        (isString(input.query) || Array.isArray(input.queries))
+      ) {
+        const queries = Array.isArray(input.queries) ? input.queries.filter(isString) : []
+        const query = isString(input.query) ? input.query : ''
+        if (queries.length === 0 && query) {
+          queries.push(query)
+        }
+        return {
+          ...value,
+          type: 'server_tool_use',
+          id: value.id,
+          name: 'deepseek_web_search',
+          input: { action: 'search', ...(query ? { query } : {}), queries },
+          caller: isRecord(value.caller) ? value.caller : { type: 'direct' },
+          kind: 'search',
+        } as OutputBlockStart
+      }
       if (
         !isString(value.id) ||
         !['search', 'deep_search', 'read_link', 'image_search', 'deep_image_search'].includes(
@@ -82,6 +104,49 @@ const readBlock = (value: unknown): OutputBlockStart | null => {
       break
     }
     case 'web_search_tool_result':
+      // Anthropic 标准的 web_search_tool_result（不带 kind，结果项用 content 字段）
+      if (
+        value.kind === undefined &&
+        isString(value.tool_use_id) &&
+        Array.isArray(value.content)
+      ) {
+        return {
+          ...value,
+          type: 'web_search_tool_result',
+          tool_use_id: value.tool_use_id,
+          kind: 'search',
+          content: value.content.flatMap((item) => {
+            if (!isRecord(item)) {
+              return []
+            }
+            if (item.type === 'web_search_tool_result_error') {
+              return isString(item.error_code) ? [item] : []
+            }
+            if (item.type !== 'web_search_result' || !isString(item.url)) {
+              return []
+            }
+            return [
+              {
+                ...item,
+                type: 'web_search_result',
+                title: isString(item.title) ? item.title : item.url,
+                url: item.url,
+                snippet: isString(item.snippet)
+                  ? item.snippet
+                  : isString(item.content)
+                    ? item.content
+                    : '',
+                site_icon: isString(item.site_icon) ? item.site_icon : null,
+                site_name: isString(item.site_name) ? item.site_name : null,
+                encrypted_content: isString(item.encrypted_content)
+                  ? item.encrypted_content
+                  : '',
+                page_age: isNullableString(item.page_age) ? (item.page_age ?? null) : null,
+              },
+            ]
+          }),
+        } as OutputBlockStart
+      }
       if (
         !isString(value.tool_use_id) ||
         !['search', 'deep_search', 'image_search', 'deep_image_search'].includes(
@@ -208,7 +273,7 @@ export const readMessageEvent = (value: unknown): MessageStreamEvent | null => {
     case 'message_delta':
       if (
         !isRecord(value.delta) ||
-        !['end_turn', 'max_tokens', 'tool_use', 'refusal'].includes(
+        !['end_turn', 'max_tokens', 'tool_use', 'refusal', 'pause_turn'].includes(
           value.delta.stop_reason as string
         )
       ) {

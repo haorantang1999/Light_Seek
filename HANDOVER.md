@@ -217,6 +217,10 @@ Qwen ──── OpenAI 兼容端点 ──► 浏览器直连 ──► 厂商
 - 成员卡片会通过 `getReplyThinking()` 显示「思考中」与推理内容（强制思考模型会先输出 thinking）；Qwen 的 OpenAI 通道对 qwen3+ 显式下发 `enable_thinking`。
 - `AssistantMessage` 记录 `providerId`；续写 / 重传按回复自己的厂商选 Key / 端点 / 附件路径。
 - 阵容弹窗打开时会校验记住的厂商与模型：已下线或不在列表里的回落到该厂商默认模型。
+- 思考与搜索按**当前模型**而非提供方整家判断：`modelThinkingMode()`（toggle / forced / none）与
+  `modelSupportsSearch()`；强制思考模型 UI 显示为已开启且不可关闭，请求不下发 `thinking`
+- 内置联网搜索的三条通道：DeepSeek 服务端工具、Qwen `enable_search`、MiniMax `web_search_20250305`；
+  `parseEvent` 会把 Anthropic 标准 `web_search` / `web_search_tool_result` 规范化为内部搜索块
 
 相关文件：`services/chat/swarm.ts`（成员/阵容类型、汇总提示词）、`services/chat/swarmState.ts`（按会话的运行状态 + 弹窗开关）、`components/chatInput/SwarmRosterModal.tsx`（阵容弹窗）、`components/messages/SwarmCards.tsx`（卡片面板）、`store.ts` 的 `runSwarm`。
 

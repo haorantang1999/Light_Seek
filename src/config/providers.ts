@@ -63,6 +63,11 @@ export interface ModelConfig {
    * 明确设为 false 时请求体不再带 tools 与 title，否则接口会直接报错。
    */
   serverTools?: boolean
+  /**
+   * 思考模式：toggle 表示可开关，forced 表示模型强制思考、不能传 disabled。
+   * 缺省时按提供方配置推断（见 modelThinkingMode）。
+   */
+  thinking?: 'toggle' | 'forced'
 }
 
 export interface ProviderConfig {
@@ -103,6 +108,14 @@ export interface ProviderConfig {
     /** 统一档位映射到 thinking_budget；关闭思考时不下发 */
     thinkingBudget: Record<Effort, number>
   }
+  /**
+   * 当前通道内置联网搜索的实现方式：
+   * - deepseek：DeepSeek 服务端工具（deepseek_web_search）；
+   * - qwen：OpenAI 兼容通道的 enable_search 参数；
+   * - anthropic：Anthropic Messages API 的 web_search_20250305 服务端工具。
+   * 缺省表示当前通道不支持内置联网搜索。
+   */
+  search?: 'deepseek' | 'qwen' | 'anthropic'
 }
 
 export const PROVIDERS: ProviderConfig[] = [
@@ -125,6 +138,7 @@ export const PROVIDERS: ProviderConfig[] = [
     thinkingToggle: true,
     deepseekExtensions: true,
     modelsUrl: 'https://api.deepseek.com/models',
+    search: 'deepseek',
   },
   {
     id: 'minimax',
@@ -133,8 +147,8 @@ export const PROVIDERS: ProviderConfig[] = [
     defaultModel: 'MiniMax-M4',
     enabled: true,
     models: [
-      { id: 'MiniMax-M4', label: 'MiniMax M4' },
-      { id: 'MiniMax-M3.1-Flash', label: 'MiniMax M3.1 Flash' },
+      { id: 'MiniMax-M4', label: 'MiniMax M4', thinking: 'forced' },
+      { id: 'MiniMax-M3.1-Flash', label: 'MiniMax M3.1 Flash', thinking: 'forced' },
       { id: 'MiniMax-M3', label: 'MiniMax M3' },
     ],
     auth: 'both',
@@ -142,10 +156,11 @@ export const PROVIDERS: ProviderConfig[] = [
     effortMap: { low: 'low', medium: 'medium', high: 'high', max: 'max' },
     maxTokens: 131072,
     files: false,
-    // M4 / M3.1-Flash 强制思考，传 disabled 会返回 400
-    thinkingToggle: false,
+    // Anthropic 兼容接口支持 thinking 参数；M4 / M3.1-Flash 强制思考，其余模型可开关
+    thinkingToggle: true,
     deepseekExtensions: false,
     modelsUrl: 'https://api.minimax.cn/v1/models',
+    search: 'anthropic',
   },
   {
     id: 'kimi',
@@ -187,6 +202,7 @@ export const PROVIDERS: ProviderConfig[] = [
     thinkingToggle: true,
     deepseekExtensions: false,
     modelsUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1/models',
+    search: 'qwen',
     // Anthropic 兼容端点 /apps/anthropic 预检直接 403，不放行浏览器；
     // OpenAI 兼容的 chat completions 返回 access-control-allow-origin: *，可直连
     openai: {
@@ -201,8 +217,8 @@ export const PROVIDERS: ProviderConfig[] = [
     defaultModel: 'glm-5.4',
     enabled: true,
     models: [
-      { id: 'glm-5.4', label: 'GLM 5.4' },
-      { id: 'glm-5.3', label: 'GLM 5.3' },
+      { id: 'glm-5.4', label: 'GLM 5.4', thinking: 'forced' },
+      { id: 'glm-5.3', label: 'GLM 5.3', thinking: 'forced' },
       { id: 'glm-5.2', label: 'GLM 5.2' },
     ],
     auth: 'both',
@@ -210,8 +226,8 @@ export const PROVIDERS: ProviderConfig[] = [
     effortMap: { low: 'low', medium: 'high', high: 'high', max: 'max' },
     maxTokens: 131072,
     files: false,
-    // glm-5.4 / 5.3 强制思考，传 disabled 会报错
-    thinkingToggle: false,
+    // Anthropic 兼容接口支持 thinking 参数；glm-5.4 / 5.3 强制思考，其余模型可开关
+    thinkingToggle: true,
     deepseekExtensions: false,
     modelsUrl: 'https://open.bigmodel.cn/api/paas/v4/models',
   },
@@ -233,3 +249,60 @@ export const getProvider = (id: string): ProviderConfig =>
  */
 export const modelSupportsServerTools = (providerId: string, modelId: string): boolean =>
   getProvider(providerId).models.find((item) => item.id === modelId)?.serverTools !== false
+
+export type ThinkingMode = 'toggle' | 'forced' | 'none'
+
+/**
+ * Qwen 通道只有 qwen3 及以上模型支持 enable_thinking / thinking_budget；
+ * 旧 qwen 与托管第三方模型下发该参数会被服务端拒绝。
+ */
+export const supportsQwenThinkingControl = (modelId: string): boolean => {
+  const match = /^qwen(\d+(?:\.\d+)?)/i.exec(modelId)
+  return match !== null && Number(match[1]) >= 3
+}
+
+/** Qwen 兼容通道的 enable_search 支持范围（据官方支持的模型表做了保守判断） */
+export const supportsQwenSearch = (modelId: string): boolean => {
+  const id = modelId.toLowerCase()
+  if (id.includes('omni') || id.includes('realtime')) {
+    return false
+  }
+  return id.startsWith('qwen') || (id.includes('deepseek') && /v4(?:\.\d+)?/.test(id))
+}
+
+/**
+ * 当前模型是否可开关深度思考：
+ * toggle 显示开关并下发 thinking；forced 表示模型强制思考，不能传 disabled；
+ * none 表示该模型在当前通道不支持思考参数。
+ */
+export const modelThinkingMode = (providerId: string, modelId?: string): ThinkingMode => {
+  const provider = getProvider(providerId)
+  const id = modelId ?? provider.defaultModel
+  const model = provider.models.find((item) => item.id === id)
+  if (model?.thinking === 'forced') {
+    return 'forced'
+  }
+  if (model?.thinking === 'toggle') {
+    return 'toggle'
+  }
+  if (provider.openai) {
+    return supportsQwenThinkingControl(id) ? 'toggle' : 'none'
+  }
+  return provider.thinkingToggle ? 'toggle' : 'forced'
+}
+
+/** 当前模型在当前通道是否支持内置联网搜索 */
+export const modelSupportsSearch = (providerId: string, modelId?: string): boolean => {
+  const provider = getProvider(providerId)
+  const id = modelId ?? provider.defaultModel
+  switch (provider.search) {
+    case 'deepseek':
+      return modelSupportsServerTools(provider.id, id)
+    case 'qwen':
+      return supportsQwenSearch(id)
+    case 'anthropic':
+      return true
+    default:
+      return false
+  }
+}

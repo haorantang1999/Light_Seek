@@ -188,6 +188,8 @@ export type CreateMessageRequest = {
   messages: MessageParam[]
   thinking: { type: 'enabled' | 'disabled' }
   tools: (DeepseekWebSearchTool | DeepseekReadUrlTool)[]
+  /** 是否开启内置联网搜索（由 client.ts 按厂商/模型转换成对应协议参数） */
+  search?: boolean
   safety_check: { level: 'high' }
   title?: { enabled: boolean }
   /** 思考强度；由 client.ts 按提供方映射到 output_config.effort 或 reasoning_effort */
@@ -196,7 +198,7 @@ export type CreateMessageRequest = {
 
 // ---------- 响应：流式事件 ----------
 
-export type StopReason = 'end_turn' | 'max_tokens' | 'tool_use' | 'refusal'
+export type StopReason = 'end_turn' | 'max_tokens' | 'tool_use' | 'refusal' | 'pause_turn'
 
 export type StopDetails = { type: 'refusal'; category: null; explanation: null }
 

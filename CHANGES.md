@@ -239,3 +239,18 @@ Rust 侧的 reqwest 默认只读环境变量，不读 Windows 系统代理设置
 - 单条回复与整个会话导出都会给出成功 / 开始下载 / 失败提示，用户取消不提示。
 - 导出文件名优先使用正文一级标题或会话标题（清理 Windows 非法字符并截断），后接时间戳，
   不再只有时间戳；重复点击同一会话不会再产生一堆无法区分的 `(1)`、`(2)` 文件。
+
+### 菜单跑位、深度思考与内置联网搜索修复（2026-12-15）
+
+- **菜单浮层跑位**：`useAnchoredPosition` 在锚点矩形为 0（悬停按钮被隐藏）时不再重算位置；
+  `Menu` 增加 `onOpenChange`，会话项的「更多」按钮在菜单打开期间保持显示。
+- **思考能力改为模型级**：`ModelConfig.thinking` 区分可开关（`toggle`）与强制思考（`forced`），
+  新增 `modelThinkingMode()`。MiniMax 的 DeepSeek-Flash / M3 与 GLM 5.2 等恢复深度思考开关并下发
+  `thinking`；M4 / M3.1-Flash / GLM 5.4/5.3 等强制思考模型显示为已开启且不可关闭，且不再下发
+  `disabled`。`createReply` 记录模型真实思考模式。
+- **内置联网搜索**：
+  - MiniMax：Anthropic Messages 通道按需下发 `web_search_20250305` 服务端工具，
+    `parseEvent` 把标准 `web_search` / `web_search_tool_result` 规范化为内部搜索块，搜索结果与来源可在主对话展示；
+  - Qwen：OpenAI 兼容通道在开启智能搜索时下发 `enable_search: true`（按模型能力保守判断，避开 omni/realtime 等不支持模型）；
+  - 输入框的「智能搜索」「深度思考」开关改为按当前模型能力显示（`modelSupportsSearch()` / `modelThinkingMode()`）。
+- **pause_turn**：`StopReason` 与事件解析接受 Anthropic/MiniMax 的 `pause_turn`，避免收尾事件被丢弃。

@@ -295,6 +295,12 @@
       background-color: var(--dsw-alias-button-ghost-active-hover);
     }
   }
+
+  /* 强制思考的模型：开关保持选中外观，仅提示不可关闭 */
+  &.forced {
+    opacity: 1;
+    cursor: default;
+  }
 }
 
 .right {

@@ -3,7 +3,11 @@ import { translate, type TranslationMessage } from '../../i18n/index.js'
 import {
   getProvider,
   isChatModel,
+  modelSupportsSearch,
   modelSupportsServerTools,
+  modelThinkingMode,
+  supportsQwenSearch,
+  supportsQwenThinkingControl,
   type Effort,
   type FetchedModel,
   type ProviderConfig,
@@ -273,8 +277,8 @@ const toWireBody = (provider: ProviderConfig, body: CreateMessageRequest) => {
     messages: wireMessages,
     max_tokens: provider.maxTokens,
   }
-  // 强制思考的模型传 disabled 会返回 400，因此不下发该字段
-  if (provider.thinkingToggle) {
+  // 只有可开关思考的模型才下发 thinking；强制思考模型传 disabled 会被拒绝
+  if (modelThinkingMode(provider.id, rest.model) === 'toggle') {
     wire.thinking = rest.thinking
   }
   if (effort) {
@@ -294,6 +298,13 @@ const toWireBody = (provider: ProviderConfig, body: CreateMessageRequest) => {
         wire.title = rest.title
       }
     }
+  } else if (
+    provider.search === 'anthropic' &&
+    body.search === true &&
+    modelSupportsSearch(provider.id, rest.model)
+  ) {
+    // Anthropic Messages API 的联网搜索是服务端工具，由模型按需调用
+    wire.tools = [{ type: 'web_search_20250305', name: 'web_search' }]
   }
   return wire
 }
@@ -369,16 +380,6 @@ const toOpenAIMessages = (system: string, messages: MessageParam[]): OpenAIMessa
 }
 
 /** OpenAI 通道的请求体：思考用 enable_thinking + thinking_budget，档位映射到预算 */
-/**
- * DashScope 的思考参数只对通义自家、且支持思考的模型有效：
- * - 托管在它上面的第三方模型（kimi / glm / deepseek 等）会报「Parameter thinking_budget is not supported」；
- * - qwen-max / qwen-plus 等旧模型不认识 enable_thinking，只有 qwen3 及以上才下发，
- *   避免为了关闭思考而给旧模型带上不支持的参数。
- */
-const supportsThinkingControl = (modelId: string): boolean => {
-  const match = /^qwen(\d+(?:\.\d+)?)/i.exec(modelId)
-  return match !== null && Number(match[1]) >= 3
-}
 
 const toOpenAIBody = (
   provider: ProviderConfig,
@@ -391,13 +392,16 @@ const toOpenAIBody = (
   }
   // qwen 自家模型默认会开启思考，关闭时必须显式下发 enable_thinking: false，
   // 否则「深度思考」关闭 / 蜂群成员关闭思考都仍然会走思考模式，表现为长时间没有正文
-  const qwen = supportsThinkingControl(body.model)
+  const qwen = supportsQwenThinkingControl(body.model)
   const thinking = body.thinking.type === 'enabled' && qwen
+  const search =
+    body.search === true && provider.search === 'qwen' && supportsQwenSearch(body.model)
   return {
     model: body.model,
     messages: toOpenAIMessages(body.system, body.messages),
     max_tokens: provider.maxTokens,
     stream,
+    ...(search ? { enable_search: true } : {}),
     // 不支持思考预算的模型整组参数都不下发，避免被接口拒绝
     ...(qwen
       ? {
@@ -735,7 +739,7 @@ export const completeOnce = async (
           model: modelId,
           messages: toOpenAIMessages(system, [{ role: 'user', content: userContent }]),
           max_tokens: provider.maxTokens,
-          ...(supportsThinkingControl(modelId)
+          ...(supportsQwenThinkingControl(modelId)
             ? { enable_thinking: true, thinking_budget: provider.openai.thinkingBudget[effort] }
             : {}),
         }),

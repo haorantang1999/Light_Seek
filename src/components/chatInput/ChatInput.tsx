@@ -28,7 +28,12 @@ import {
   setThinking,
   useSettings,
 } from '../../services/settings.js'
-import { PROVIDERS, getProvider } from '../../config/providers.js'
+import {
+  PROVIDERS,
+  getProvider,
+  modelSupportsSearch,
+  modelThinkingMode,
+} from '../../config/providers.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { sendMessage, stopReply, useChatStore } from '../../services/chat/store.js'
 import {
@@ -90,6 +95,9 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   // 订阅拉取结果，「一键获取模型」后下拉立即刷新
   const fetchedModels = useSettings((state) => state.fetchedModels)
   const provider = getProvider(providerId)
+  const activeModel = model ?? provider.defaultModel
+  const thinkingMode = modelThinkingMode(providerId, activeModel)
+  const searchAvailable = modelSupportsSearch(providerId, activeModel)
   /** 厂商没有 Files API 时附件走内联（图片 / PDF base64、文本抽正文），加入草稿时不预上传 */
   const inline = !provider.files
   // 发送按钮的可用态：必须在 inline 声明之后订阅，选择器会在渲染时同步执行
@@ -330,8 +338,8 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
             ]}
             onChange={setEffort}
           />
-          {/* 强制思考的模型不接受 thinking 开关，隐藏以免请求报错 */}
-          {provider.thinkingToggle ? (
+          {/* 可开关思考的模型显示切换；强制思考的模型显示为已开启且不可关闭 */}
+          {thinkingMode === 'toggle' ? (
             <Tooltip content={t('deactivatedThinkTooltip')}>
               <button
                 type="button"
@@ -344,9 +352,22 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
                 <span className={styles.toggleLabel}>{t('thinkingSwitch')}</span>
               </button>
             </Tooltip>
+          ) : thinkingMode === 'forced' ? (
+            <Tooltip content={t('forcedThinkingTooltip')}>
+              <button
+                type="button"
+                className={clsx(styles.toggle, styles.selected, styles.forced)}
+                aria-label={t('thinkingSwitch')}
+                aria-pressed={true}
+                disabled
+              >
+                <IconThinkOutline14 />
+                <span className={styles.toggleLabel}>{t('thinkingSwitch')}</span>
+              </button>
+            </Tooltip>
           ) : null}
-          {/* 智能搜索依赖 DeepSeek 服务端工具，其他提供方不提供 */}
-          {provider.deepseekExtensions ? (
+          {/* 内置智能搜索：DeepSeek 服务端工具 / Qwen enable_search / MiniMax web_search */}
+          {searchAvailable ? (
             <Tooltip content={t('deactivatedSearchTooltip')}>
               <button
                 type="button"
