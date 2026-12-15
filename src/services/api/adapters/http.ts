@@ -2,7 +2,7 @@ import { fetch as tauriFetch } from '@tauri-apps/plugin-http'
 import { translate, type TranslationMessage } from '../../../i18n/index.js'
 import type { AuthScheme, Channel, HttpFetcher } from './types.js'
 
-export const APP_VERSION = '0.1.5'
+export const APP_VERSION = '0.1.6'
 export const DEFAULT_USER_AGENT = `LightSeek/${APP_VERSION}`
 
 /**

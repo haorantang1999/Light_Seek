@@ -7,6 +7,7 @@ import { classifyApiError, getUploadErrorInfo, isRetryableApiError } from './api
 import type { FilePurpose, InlineData } from './api/types.js'
 import { loadFile } from './chat/db.js'
 import type { FileAttachment } from './chat/types.js'
+import { extractPdfText } from './pdfText.js'
 import { ACCEPT_FILE_EXTS, INLINE_IMAGE_TYPES, INLINE_TEXT_EXTS } from './uploadExts.js'
 
 /** 允许上传的扩展名，按扩展名白名单过滤，清单见 uploadExts.ts */
@@ -63,10 +64,10 @@ const inlineKind = (name: string): InlineKind | null => {
   return INLINE_TEXT_EXTS.has(ext) ? 'text' : null
 }
 
-/** 该附件是否需要模型具备图片 / 文档理解能力 */
-export const needsVision = (name: string): boolean => {
+/** 该附件是否需要模型具备图片 / 文档理解能力；PDF 转为纯文本发送时不需要视觉能力 */
+export const needsVision = (name: string, pdfAsText = false): boolean => {
   const kind = inlineKind(name)
-  return kind === 'image' || kind === 'document'
+  return kind === 'image' || (!pdfAsText && kind === 'document')
 }
 
 /** 单个附件的内联可行性：类型与体积；可内联返回 null */
@@ -95,13 +96,16 @@ const toBase64 = async (blob: Blob): Promise<string> => {
 export const readInlineData = async (
   blob: Blob,
   name: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { pdfAsText?: boolean }
 ): Promise<InlineData> => {
   const kind = inlineKind(name)
   if (!kind) {
     throw new ApiError('http', { key: 'uploadInlineUnsupportedType' })
   }
-  const limit = INLINE_MAX_MB[kind]
+  const extractPdf = kind === 'document' && options?.pdfAsText === true
+  // OpenAI 兼容通道（如 Qwen）客户端提取 PDF 文本，仅发送纯文本，放宽至单文件上限（64MB）
+  const limit = extractPdf ? MAX_SIZE_MB : INLINE_MAX_MB[kind]
   if (blob.size > limit * 1024 * 1024) {
     throw new ApiError('http', { key: 'uploadInlineTooLarge', params: { name, limit } })
   }
@@ -118,6 +122,21 @@ export const readInlineData = async (
       mediaType: resized.type || INLINE_IMAGE_TYPES[getFileExt(name)],
       data: await toBase64(resized),
     }
+  }
+  if (extractPdf) {
+    let extracted: Awaited<ReturnType<typeof extractPdfText>>
+    try {
+      extracted = await extractPdfText(blob, signal)
+    } catch (error) {
+      if (signal?.aborted) {
+        throw error
+      }
+      throw new ApiError('http', { key: 'uploadPdfExtractFailed', params: { name } })
+    }
+    if (!extracted.text.trim()) {
+      throw new ApiError('http', { key: 'uploadPdfNoExtractableText', params: { name } })
+    }
+    return { kind: 'text', text: extracted.text }
   }
   return { kind, mediaType: 'application/pdf', data: await toBase64(blob) }
 }
@@ -232,7 +251,8 @@ const enqueueUpload = (
   file: Blob,
   name: string,
   isImage: boolean,
-  signal: AbortSignal
+  signal: AbortSignal,
+  providerId?: string
 ) =>
   new Promise<string>((resolve, reject) => {
     queue.push(async () => {
@@ -242,7 +262,9 @@ const enqueueUpload = (
       }
       try {
         const body = file instanceof File ? file : new File([file], name, { type: file.type })
-        resolve((await uploadFile(apiKey, body, getUploadPurpose(name, isImage), signal)).id)
+        resolve(
+          (await uploadFile(apiKey, body, getUploadPurpose(name, isImage), signal, providerId)).id
+        )
       } catch (error) {
         reject(error)
       }
@@ -279,7 +301,8 @@ export const uploadAttachment = (
   id: string,
   blob: Blob,
   name: string,
-  isImage: boolean
+  isImage: boolean,
+  providerId?: string
 ): Promise<string> => {
   const current = pending.get(id)
   if (current) {
@@ -287,7 +310,7 @@ export const uploadAttachment = (
   }
   const controller = new AbortController()
   setTask(id, { status: 'uploading' })
-  const promise = enqueueUpload(apiKey, blob, name, isImage, controller.signal)
+  const promise = enqueueUpload(apiKey, blob, name, isImage, controller.signal, providerId)
     .then((serverId) => {
       setTask(id, { status: 'done', serverId })
       return serverId

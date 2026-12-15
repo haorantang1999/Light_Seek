@@ -1,7 +1,12 @@
 import { create } from 'zustand'
 import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
 import { createId } from '../../utils/id.js'
-import { getProvider, modelSupportsSearch, modelThinkingMode } from '../../config/providers.js'
+import {
+  getModelSpec,
+  getProvider,
+  modelSupportsSearch,
+  modelThinkingMode,
+} from '../../config/providers.js'
 import { ApiError, completeOnce, streamMessage } from '../api/client.js'
 import type { ChatModel, CreateMessageRequest, InlineData } from '../api/types.js'
 import { extractFileIds, getFileErrorCode, isRetryableApiError } from '../api/errors.js'
@@ -874,6 +879,23 @@ const inlineLoader =
   async (id: string): Promise<Blob | undefined> =>
     (await db.loadFile(id)) ?? pendingFiles.get(sessionId)?.find((file) => file.id === id)?.blob
 
+/** OpenAI 兼容通道（如 Qwen）无原生 PDF document 块，需客户端提取正文后作为文本块发送 */
+const shouldExtractPdfText = (providerId?: string, model?: string): boolean => {
+  const id = providerId ?? useSettings.getState().providerId
+  const provider = getProvider(id)
+  if (provider.openai) {
+    return true
+  }
+  const fetched = model
+    ? useSettings.getState().fetchedModels[id]?.find((item) => item.id === model)
+    : undefined
+  if (fetched?.recommendedApi === 'openai') {
+    return true
+  }
+  const spec = getModelSpec(id, model)
+  return spec.recommendedApi === 'openai' || !spec.inputModalities.includes('pdf')
+}
+
 /**
  * 不支持 Files API 的厂商：把一条提问的附件换成内联内容，不写回会话。
  * 本地没有原件的附件（导入的历史附件）保持为空，不进入请求。
@@ -886,19 +908,24 @@ const inlineUser = async (
   model?: string,
   providerId?: string
 ): Promise<UserMessage> => {
+  const pdfAsText = shouldExtractPdfText(providerId, model)
   if (
-    message.files.some((file) => needsVision(file.name)) &&
+    message.files.some((file) => needsVision(file.name, pdfAsText)) &&
     !modelSupportsVision(model, providerId)
   ) {
     throw new ApiError('http', { key: 'uploadModelNoVision' })
   }
   const files: FileAttachment[] = []
   for (const file of message.files) {
-    if (!cache.has(file.id)) {
+    const cacheKey = `${pdfAsText ? 'pdf-text:' : ''}${file.id}`
+    if (!cache.has(cacheKey)) {
       const blob = await load(file.id)
-      cache.set(file.id, blob ? await readInlineData(blob, file.name, signal) : null)
+      cache.set(
+        cacheKey,
+        blob ? await readInlineData(blob, file.name, signal, { pdfAsText }) : null
+      )
     }
-    const data = cache.get(file.id)
+    const data = cache.get(cacheKey)
     // 内联优先于 file_id：切换厂商后旧 file_id 在新厂商下无效
     files.push(data ? { ...file, serverId: null, inline: data } : { ...file, serverId: null })
   }
@@ -929,17 +956,17 @@ const prepareRequest = async (
   sessionId: string,
   request: Request,
   signal: AbortSignal,
-  providerId: string
+  providerId: string,
+  model?: string
 ) => {
-  // Files API 的 file_id 与上传凭证都属于某一个厂商，换厂商后的旧回复按内联处理
-  if (providerId === useSettings.getState().providerId && getProvider(providerId).files) {
+  if (getProvider(providerId).files) {
     return prepareFiles(sessionId, request, signal, providerId)
   }
   const cache: InlineCache = new Map()
   const load = inlineLoader(sessionId)
   return {
-    history: await inlineMessages(request.history, cache, signal, load),
-    question: await inlineUser(request.question, cache, signal, load),
+    history: await inlineMessages(request.history, cache, signal, load, model, providerId),
+    question: await inlineUser(request.question, cache, signal, load, model, providerId),
     prefix: request.prefix,
   }
 }
@@ -975,7 +1002,12 @@ const saveServerIds = (sessionId: string, serverIds: ReadonlyMap<string, string 
  * 附件的服务端 id：已有直接用；正在上传的等待同一任务；否则读取本地原件补传。
  * 本地也没有原件（导入的文档附件只有元数据）时返回 null，该附件只展示、不进入请求。
  */
-const ensureServerId = async (apiKey: string, file: FileAttachment): Promise<string | null> => {
+const ensureServerId = async (
+  sessionId: string,
+  providerId: string,
+  apiKey: string,
+  file: FileAttachment
+): Promise<string | null> => {
   if (file.serverId) {
     return file.serverId
   }
@@ -983,11 +1015,15 @@ const ensureServerId = async (apiKey: string, file: FileAttachment): Promise<str
   if (task?.status === 'done') {
     return task.serverId
   }
-  const blob = await db.loadFile(file.id)
+  // 本轮刚加入的附件可能尚未落盘 IndexedDB（如当前厂商非 DeepSeek、蜂群含 DeepSeek 成员），
+  // 回退读取 pendingFiles 里的原件，避免竞态导致静默丢附件。
+  const blob =
+    (await db.loadFile(file.id)) ??
+    pendingFiles.get(sessionId)?.find((item) => item.id === file.id)?.blob
   if (!blob) {
     return null
   }
-  return uploadAttachment(apiKey, file.id, blob, file.name, file.isImage)
+  return uploadAttachment(apiKey, file.id, blob, file.name, file.isImage, providerId)
 }
 
 /** 用会话里的最新消息替换请求快照：重传前会重置附件的 serverId，快照必须跟着更新 */
@@ -1040,16 +1076,16 @@ const prepareFiles = async (
   }
   const uploads = Promise.allSettled(
     request.question.files.map(async (file) => {
-      const serverId = await ensureServerId(apiKey, file)
+      const serverId = await ensureServerId(sessionId, providerId, apiKey, file)
       if (serverId && serverId !== file.serverId) {
         serverIds.set(file.id, serverId)
       }
     })
-  )
-  void uploads.then(() => {
+  ).then((settled) => {
     if (epoch === historyEpoch) {
       saveServerIds(sessionId, serverIds)
     }
+    return settled
   })
   const results = await Promise.race([uploads, aborted])
   const failed = results.find((result) => result.status === 'rejected')
@@ -1068,7 +1104,10 @@ const prepareFiles = async (
   for (const file of pending.values()) {
     throwIfAborted(signal)
     try {
-      const serverId = await Promise.race([ensureServerId(apiKey, file), aborted])
+      const serverId = await Promise.race([
+        ensureServerId(sessionId, providerId, apiKey, file),
+        aborted,
+      ])
       if (serverId) {
         serverIds.set(file.id, serverId)
         saveServerIds(sessionId, new Map([[file.id, serverId]]))
@@ -1195,32 +1234,35 @@ const runSwarm = async (
     titleRequests.add(controller)
   }
   set((state) => ({ streaming: { ...state.streaming, [sessionId]: controller } }))
-  const { apiKeys, effort, providerId: currentProviderId } = useSettings.getState()
+  const { apiKeys, effort } = useSettings.getState()
   // 成员按设计不深度思考；强制思考的厂商无法关闭，用最低档尽量缩短思考时间
   const memberEffort = 'low' as const
   const cache: InlineCache = new Map()
   const load = inlineLoader(sessionId)
   /**
-   * 同一厂商的附件只准备一次。缓存 Promise 而不是结果：同厂商的多个成员并发进入时
-   * 不会各跑一遍上传（旧写法先 await 再 set，并发下必然重复准备）。
-   * Files API 只对当前厂商可用，其它厂商一律内联。
+   * 同一厂商（同附件模式）的附件只准备一次。缓存 Promise 而不是结果：并发进入时
+   * 不会重复上传或重复提取 PDF 文本。
+   * 支持 Files API 的厂商（如 DeepSeek）无论当前选中厂商是谁，始终走其 Files API，
+   * 避免下发 base64 document 块被服务端拒绝；OpenAI 兼容通道（如 Qwen）客户端提取 PDF 文本。
    */
   const preparedByProvider = new Map<string, Promise<{ question: UserMessage }>>()
   const prepareFor = (providerId: string, model: string) => {
-    const cached = preparedByProvider.get(providerId)
+    const provider = getProvider(providerId)
+    const pdfAsText = !provider.files && shouldExtractPdfText(providerId, model)
+    const cacheKey = `${providerId}:${pdfAsText ? 'pdf-text' : 'raw'}`
+    const cached = preparedByProvider.get(cacheKey)
     if (cached) {
       return cached
     }
     const task = (async () => {
-      const provider = getProvider(providerId)
-      if (provider.id === currentProviderId && provider.files) {
+      if (provider.files) {
         return prepareFiles(sessionId, { history: [], question }, controller.signal, providerId)
       }
       return {
         question: await inlineUser(question, cache, controller.signal, load, model, providerId),
       }
     })()
-    preparedByProvider.set(providerId, task)
+    preparedByProvider.set(cacheKey, task)
     return task
   }
 
@@ -1443,7 +1485,18 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       let preparing = true
       let receivedContent = false
       try {
-        const prepared = await prepareRequest(sessionId, request, controller.signal, providerId)
+        const requestModel =
+          initial.model ??
+          (providerId === useSettings.getState().providerId
+            ? currentModel()
+            : getProvider(providerId).defaultModel)
+        const prepared = await prepareRequest(
+          sessionId,
+          request,
+          controller.signal,
+          providerId,
+          requestModel
+        )
         preparing = false
         // 附件就绪后获取本轮信息；续写沿用原回答快照，重新生成的快照独立保存。
         const latestReminder = prepared.prefix

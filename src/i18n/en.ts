@@ -189,6 +189,10 @@ export const en = {
   uploadInlineUnsupportedType: 'This provider only supports inline images, PDFs and text files',
   uploadInlineTooLarge: 'Attachment {name} exceeds the inline limit ({limit} MB). Compress it and try again.',
   uploadModelNoVision: 'The current model does not support images or PDFs. Switch model or remove the attachment.',
+  uploadPdfNoExtractableText:
+    'No selectable text could be extracted from PDF "{name}" (it may be a scanned document), and this channel cannot read raw PDFs directly.',
+  uploadPdfExtractFailed:
+    'Failed to extract text from PDF "{name}" (the file may be corrupted or encrypted).',
   apiKeyEdit: 'Edit API Key',
   apiKeyPlaceholder: 'Enter API Key',
   apiKeyVerifying: 'Verifying...',

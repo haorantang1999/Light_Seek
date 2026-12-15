@@ -16,6 +16,7 @@ import {
   sendRequest,
   setSavedModelResolver,
   type ApiErrorKind,
+  type HttpFetcher,
   type RequestPurpose,
 } from './adapters/index.js'
 import type {
@@ -46,10 +47,11 @@ export const API_ORIGIN = getProvider('deepseek').apiOrigin
 export const request = async (
   url: string,
   init: RequestInit,
-  provider: ProviderConfig = currentProvider()
+  provider: ProviderConfig = currentProvider(),
+  fetcher?: HttpFetcher
 ): Promise<Response> => {
   const channel = provider.channel ?? (provider.openai ? 'browser' : 'rust')
-  return sendRequest(url, init, channel)
+  return sendRequest(url, init, channel, fetcher)
 }
 
 /** 用一次最小请求校验 API Key；委托当前提供方的 adapter */
@@ -92,9 +94,11 @@ export const uploadFile = async (
   apiKey: string,
   file: File,
   purpose: FilePurpose | null,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  providerId?: string,
+  fetcher?: HttpFetcher
 ): Promise<FileObject> => {
-  const provider = currentProvider()
+  const provider = providerId ? getProvider(providerId) : currentProvider()
   if (!provider.files) {
     throw new ApiError('http', { key: 'uploadUnsupportedByProvider' })
   }
@@ -114,14 +118,19 @@ export const uploadFile = async (
       body: form,
       signal,
     },
-    provider
+    provider,
+    fetcher
   )
   return (await response.json()) as FileObject
 }
 
 /** DELETE /anthropic/v1/files/{file_id}；不支持附件的提供方直接跳过 */
-export const deleteFile = async (apiKey: string, fileId: string): Promise<void> => {
-  const provider = currentProvider()
+export const deleteFile = async (
+  apiKey: string,
+  fileId: string,
+  providerId?: string
+): Promise<void> => {
+  const provider = providerId ? getProvider(providerId) : currentProvider()
   if (!provider.files) {
     return
   }

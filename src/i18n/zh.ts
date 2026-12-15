@@ -178,6 +178,9 @@ export const zh = {
   uploadInlineUnsupportedType: '当前模型提供方仅支持内联图片、PDF 与文本文件',
   uploadInlineTooLarge: '附件 {name} 超过内联上限（{limit}MB），请压缩后重试',
   uploadModelNoVision: '当前模型不支持图片或 PDF，请切换模型或移除附件',
+  uploadPdfNoExtractableText:
+    'PDF「{name}」未提取到可选中文本（可能是纯扫描件），当前通道暂不支持直接读取',
+  uploadPdfExtractFailed: 'PDF「{name}」文本提取失败（文件可能已损坏或加密）',
   apiKeyEdit: '修改 API Key',
   apiKeyPlaceholder: '请输入 API Key',
   apiKeyVerifying: '正在验证...',
