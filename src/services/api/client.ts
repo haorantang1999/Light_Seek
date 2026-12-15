@@ -370,11 +370,15 @@ const toOpenAIMessages = (system: string, messages: MessageParam[]): OpenAIMessa
 
 /** OpenAI 通道的请求体：思考用 enable_thinking + thinking_budget，档位映射到预算 */
 /**
- * DashScope 的 thinking_budget 只对通义自家模型有效；托管在它上面的第三方模型
- * （kimi / glm / deepseek 等）会直接报「Parameter thinking_budget is not supported」。
+ * DashScope 的思考参数只对通义自家、且支持思考的模型有效：
+ * - 托管在它上面的第三方模型（kimi / glm / deepseek 等）会报「Parameter thinking_budget is not supported」；
+ * - qwen-max / qwen-plus 等旧模型不认识 enable_thinking，只有 qwen3 及以上才下发，
+ *   避免为了关闭思考而给旧模型带上不支持的参数。
  */
-const supportsThinkingBudget = (modelId: string): boolean =>
-  modelId.toLowerCase().startsWith('qwen')
+const supportsThinkingControl = (modelId: string): boolean => {
+  const match = /^qwen(\d+(?:\.\d+)?)/i.exec(modelId)
+  return match !== null && Number(match[1]) >= 3
+}
 
 const toOpenAIBody = (
   provider: ProviderConfig,
@@ -385,17 +389,22 @@ const toOpenAIBody = (
   if (!openai) {
     throw new ApiError('protocol', 'provider has no openai channel')
   }
-  const thinking = body.thinking.type === 'enabled' && supportsThinkingBudget(body.model)
+  // qwen 自家模型默认会开启思考，关闭时必须显式下发 enable_thinking: false，
+  // 否则「深度思考」关闭 / 蜂群成员关闭思考都仍然会走思考模式，表现为长时间没有正文
+  const qwen = supportsThinkingControl(body.model)
+  const thinking = body.thinking.type === 'enabled' && qwen
   return {
     model: body.model,
     messages: toOpenAIMessages(body.system, body.messages),
     max_tokens: provider.maxTokens,
     stream,
     // 不支持思考预算的模型整组参数都不下发，避免被接口拒绝
-    ...(thinking
+    ...(qwen
       ? {
-          enable_thinking: true,
-          ...(body.effort ? { thinking_budget: openai.thinkingBudget[body.effort] } : {}),
+          enable_thinking: thinking,
+          ...(thinking && body.effort
+            ? { thinking_budget: openai.thinkingBudget[body.effort] }
+            : {}),
         }
       : {}),
   }
@@ -726,7 +735,7 @@ export const completeOnce = async (
           model: modelId,
           messages: toOpenAIMessages(system, [{ role: 'user', content: userContent }]),
           max_tokens: provider.maxTokens,
-          ...(supportsThinkingBudget(modelId)
+          ...(supportsThinkingControl(modelId)
             ? { enable_thinking: true, thinking_budget: provider.openai.thinkingBudget[effort] }
             : {}),
         }),

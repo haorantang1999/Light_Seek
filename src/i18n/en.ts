@@ -141,6 +141,8 @@ export const en = {
   swarmAggregating: 'The manager model is synthesizing…',
   swarmCardWaiting: 'Waiting…',
   swarmCardStreaming: 'Answering',
+  swarmCardThinking: 'Thinking',
+  swarmCardThinkingLabel: 'Reasoning',
   swarmCardDone: 'Done',
   swarmCardError: 'Failed',
   swarmCardEmpty: '(No content)',
@@ -204,6 +206,8 @@ export const en = {
   exportRoleUser: 'User',
   exportRoleAssistant: 'Assistant',
   exportMarkdownFailed: 'Failed to export Markdown. Please try again.',
+  markdownSaved: 'Markdown saved',
+  markdownDownloadStarted: 'Download started. Check your system Downloads folder.',
   deleteAllSessions: 'Delete all chats',
   deleteAllSessionsModalTitle: 'Once deleted, all chats will be cleared and cannot be recovered.',
   deleteAllSessionsModalDescription:

@@ -176,6 +176,10 @@ export const settleReply = (
 export const getReplyText = (reply: AssistantMessage) =>
   reply.blocks.map((block) => (block.type === 'text' ? block.text : '')).join('')
 
+/** 回复里的思考内容；强制思考的模型会先流式输出思考，再开始正文 */
+export const getReplyThinking = (reply: AssistantMessage) =>
+  reply.blocks.map((block) => (block.type === 'thinking' ? block.thinking : '')).join('')
+
 /**
  * 只有正常达到输出上限或被停止的回复可续写，报错回复不能续写。
  * 末条限制由调用方判断，拒绝和客户端工具调用不能续写。

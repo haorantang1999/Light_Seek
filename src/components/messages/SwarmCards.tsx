@@ -52,7 +52,11 @@ const SwarmCardView = memo(function SwarmCardView({ card }: { card: SwarmCard })
             {t('copy')}
           </button>
         ) : null}
-        <span className={styles.cardStatus}>{t(CARD_STATUS_LABEL[card.status])}</span>
+        <span className={styles.cardStatus}>
+          {card.status === 'streaming' && !card.text && card.thinking
+            ? t('swarmCardThinking')
+            : t(CARD_STATUS_LABEL[card.status])}
+        </span>
       </div>
       <div className={styles.cardBody}>
         {card.text ? (
@@ -63,6 +67,11 @@ const SwarmCardView = memo(function SwarmCardView({ card }: { card: SwarmCard })
             cacheKey={card.id}
             disableLink={false}
           />
+        ) : card.status === 'streaming' && card.thinking ? (
+          <div className={styles.thinking}>
+            <div className={styles.thinkingLabel}>{t('swarmCardThinkingLabel')}</div>
+            <div className={styles.thinkingText}>{card.thinking}</div>
+          </div>
         ) : card.status === 'error' && card.error ? (
           <span className={styles.error}>{describeReplyError(card.error)}</span>
         ) : card.status === 'stopped' ? (

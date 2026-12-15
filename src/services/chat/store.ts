@@ -30,6 +30,7 @@ import {
   canContinueReply,
   getContextRounds,
   getReplyText,
+  getReplyThinking,
   settleReply,
   toFileBlocks,
   toRequestMessages,
@@ -1137,6 +1138,8 @@ const runSwarm = async (
   }
   set((state) => ({ streaming: { ...state.streaming, [sessionId]: controller } }))
   const { apiKeys, effort, providerId: currentProviderId } = useSettings.getState()
+  // 成员按设计不深度思考；强制思考的厂商无法关闭，用最低档尽量缩短思考时间
+  const memberEffort = 'low' as const
   const cache: InlineCache = new Map()
   const load = inlineLoader(sessionId)
   /**
@@ -1217,7 +1220,7 @@ const runSwarm = async (
               safety_check: SAFETY_CHECK,
               // 成员不开联网搜索，避免 N 份搜索开销；阅读链接沿用默认
               tools: serverTools(false),
-              effort,
+              effort: memberEffort,
               ...(wantsTitle && index === 0 ? { title: { enabled: true } } : {}),
             },
             controller.signal,
@@ -1239,7 +1242,11 @@ const runSwarm = async (
               titleRequests.delete(controller)
             }
             draft = applyEvent(draft, event, Date.now(), blockIndexes)
-            cards[index] = { ...cards[index], text: getReplyText(draft) }
+            cards[index] = {
+              ...cards[index],
+              text: getReplyText(draft),
+              thinking: getReplyThinking(draft),
+            }
             schedule()
           }
           cards[index] = { ...cards[index], status: 'done' }

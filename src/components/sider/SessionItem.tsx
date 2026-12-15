@@ -30,9 +30,22 @@ export const SessionItem = memo(function SessionItem({
   const displayTitle = session.title || t('untitledChat')
 
   const exportMarkdown = (scope: MarkdownScope) => {
-    void downloadSessionMarkdown(session.id, scope).catch(() => {
-      showToast({ key: 'exportMarkdownFailed' })
-    })
+    void downloadSessionMarkdown(session.id, scope)
+      .then((result) => {
+        if (result === 'cancelled') {
+          return
+        }
+        showToast(
+          result === 'failed'
+            ? { key: 'exportMarkdownFailed', type: 'error' }
+            : {
+                key: result === 'saved' ? 'markdownSaved' : 'markdownDownloadStarted',
+              }
+        )
+      })
+      .catch(() => {
+        showToast({ key: 'exportMarkdownFailed', type: 'error' })
+      })
   }
 
   if (editing) {

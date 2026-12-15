@@ -35,6 +35,8 @@ export type SwarmCard = {
   label: string
   status: SwarmCardStatus
   text: string
+  /** 正在输出或已经输出的思考内容（强制思考模型会先思考再回答） */
+  thinking?: string
   /** 失败原因与主对话回复使用同一结构，展示时走同一套本地化文案 */
   error?: AssistantMessage['error']
 }

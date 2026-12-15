@@ -1,32 +1,69 @@
 # Light_Seek
 
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white)](https://github.com/haorantang1999/Light_Seek/releases)
+[![Tauri](https://img.shields.io/badge/Tauri-2.x-24C8DB?logo=tauri&logoColor=white)](https://tauri.app/)
+[![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=111)](https://react.dev/)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![AI Chat](https://img.shields.io/badge/AI%20Chat-Multi--Provider-5B5BD6)](https://github.com/haorantang1999/Light_Seek)
+[![Swarm Mode](https://img.shields.io/badge/Swarm-Mixture--of--Agents-FF7A45)](https://github.com/haorantang1999/Light_Seek)
+
 [English](README.md) | 简体中文
 
-打开即聊的 Windows 桌面 AI 聊天应用，支持 DeepSeek、MiniMax、Kimi、Qwen、GLM 五家厂商，在聊天框里直接切换。
+**打开即聊，模型随选。** Light_Seek 是一款为 Windows 打造的轻量桌面 AI 聊天应用：把 DeepSeek、MiniMax、Kimi、Qwen、GLM 装进同一扇窗口，用完即走，不用部署后端，也不用来回切换网页。
 
-> 本项目基于 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT License）二次开发。
-> 原项目的聊天 UI、流式逻辑、Markdown 渲染与会话存储全部保留，二开增加了 Tauri 桌面外壳、多厂商适配层与一批功能。
+> 基于 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT License）二次开发，保留成熟的聊天界面与流式链路，扩展了 Tauri 桌面外壳、多厂商适配层、蜂群模式和全厂商附件等能力。
 
-## 安装与使用
+## 界面截图
 
-双击 `Light_Seek.exe`（或安装包）即可运行，无需安装、无需后端服务。
+![Light_Seek 主界面：多模型对话、Markdown 表格与聊天框厂商切换](docs/screenshots/chat.png)
 
-1. 首次启动后打开「设置 → 通用设置」，为当前厂商填写 API Key（每家厂商各存一份）。
-2. 在聊天框的「模型厂商」下拉切换厂商，「模型」下拉选模型，「思考强度」下拉选档位。
-3. 保存后即可开始聊天。API Key 与设置存在本机，会话存在本机 IndexedDB。
+*对话才是主角：多厂商模型选择、深度思考、思考强度、智能搜索都在输入框里随手切换。*
 
-## 功能
+### 特色功能：蜂群模式（Swarm Mode）
 
-- **五家厂商**：DeepSeek / MiniMax / Kimi / Qwen / GLM，聊天框内一键切换；API Key 按厂商独立存储。
-- **模型**：设置页「一键获取模型」可从官方接口拉取模型列表，自动过滤语音、图像、向量等非对话模型。
-- **思考强度**：低 / 中 / 高 / 最高四档。
-- **附件**：粘贴、拖拽或上传图片、PDF 与文本文件。DeepSeek 走 Files API，其余厂商内联发送（图片 5 MB、PDF 10 MB、文本 1 MB 以内）。
-- **蜂群模式**：同一个 prompt 发给 2–6 个自选模型（可跨厂商）各自完整回答，卡片实时显示，主导模型最后汇总整理。
-- 多会话、自动标题、重命名与删除；编辑提问、重新生成和切换消息分支。
-- 流式回答、深度思考、智能搜索、链接阅读与来源引用；支持停止和符合条件的继续生成。
-- 一键下载 Markdown（单条回答 / 当前分支 / 整个会话）。
-- 提示词增强；语音输入与回复朗读（语音仅 DeepSeek）。
-- Markdown、代码高亮、KaTeX 公式和 Mermaid 图表；简体中文与英文、浅色与深色主题、7 套主题色。
+同一个问题，同时交给多个模型（可以跨厂商）独立作答，卡片实时展示每家的回答，最后再由主导模型综合成一份带共识与分歧的最终答复。
+
+| 配置蜂群阵容 | 成员并行回答 + 主导模型汇总 |
+| --- | --- |
+| ![蜂群阵容配置](docs/screenshots/swarm-roster.png) | ![蜂群成员卡片](docs/screenshots/swarm-cards.png) |
+
+![蜂群汇总结果](docs/screenshots/swarm-summary.png)
+
+*不是简单拼接：主导模型会批判性对比各成员的回答，保留分歧并给出可执行结论。*
+
+## 为什么选择 Light_Seek
+
+- **打开即聊，对话体验拉满**：Tauri 2 原生桌面应用，启动快、占用低；流式输出、深度思考、思考强度四档、智能搜索、链接阅读、来源引用、停止与继续生成一应俱全。
+- **一个窗口，五个模型厂商**：DeepSeek / MiniMax / Kimi / Qwen / GLM，聊天框左下角直接切换厂商、模型和思考强度；也支持「一键获取模型」从官方接口拉取模型列表。
+- **特色的蜂群模式**：2–6 个成员并行回答，支持跨厂商组合；成员回答以浮层卡片实时展示，主导模型最后汇总。单模型用腻了，让模型们开个会。
+- **全厂商附件**：图片、PDF、文本文件拖进对话框即可发送。DeepSeek 使用 Files API，其余厂商自动内联（图片、PDF 转 base64，文本抽正文）。
+- **对话管理**：多会话、自动标题、重命名与删除；编辑提问、重新生成、消息分支切换，草稿自动保留。
+- **输出能力丰富**：Markdown、代码高亮、KaTeX 公式、Mermaid 图表；支持复制、朗读和下载 Markdown（单条回答 / 当前分支 / 整个会话）。
+- **提示词增强与语音**：一键改写给模型；DeepSeek 专有的语音输入与朗读。
+- **本地优先**：会话与附件保存在本机 IndexedDB，设置与 API Key 保存在本机 localStorage；支持历史对话 ZIP 导入导出（兼容 DeepSeek 导出的历史文件）。
+- **好看也好用**：简体中文 / English，浅色 / 深色主题，7 套主题色，适配窄窗口与移动端布局。
+
+## 快速开始
+
+1. 前往 [Releases](https://github.com/haorantang1999/Light_Seek/releases/latest) 下载最新安装包（`Light_Seek_0.1.4_x64-setup.exe`）或免安装的 `Light_Seek.exe`。
+2. 首次启动后在「设置 → 通用设置」为要使用的厂商填写 API Key（每家厂商各存一份，仅保存在本机）。
+3. 在输入框下方选择厂商与模型，直接开始对话。
+4. 体验蜂群模式：点亮输入框里的「蜂群模式」开关（或输入 `/swarm` 前缀），发送问题后在阵容弹窗里选择成员与主导模型，点击「开始」。
+
+> 需要 Windows 10/11 与 Microsoft Edge WebView2 Runtime（系统通常已自带）。
+
+## 功能一览
+
+| 功能 | 说明 |
+| --- | --- |
+| 多厂商对话 | DeepSeek、MiniMax、Kimi、Qwen、GLM，在聊天框内直接切换 |
+| 蜂群模式 | 同一 prompt 分发给 2–6 个自选模型（可跨厂商），卡片流式显示，主导模型汇总 |
+| 思考与搜索 | 深度思考开关、思考强度（低 / 中 / 高 / 最高）、智能搜索、来源引用 |
+| 附件 | 图片 5 MB、PDF 10 MB、文本 1 MB 以内；全厂商可用 |
+| 会话管理 | 多会话、自动标题、编辑、重新生成、分支切换、继续生成 |
+| 导出 | 复制、朗读、下载 Markdown（单条 / 当前分支 / 整个会话） |
+| 个性化 | 中英文、明暗主题、7 套主题色、提示词增强、语音输入与朗读 |
+| 模型发现 | 设置页一键获取模型，自动过滤语音 / 图像 / 向量等非对话模型 |
 
 ## 开发与构建
 
@@ -38,22 +75,22 @@ pnpm tauri:dev     # 启动桌面窗口（自动拉起 rspack 开发服务器，
 pnpm tauri:build   # 先构建前端到 dist/，再产出 exe 与安装包
 ```
 
-| 命令              | 用途                              |
-| ----------------- | --------------------------------- |
-| `pnpm dev`        | 仅启动前端开发服务器              |
-| `pnpm build`      | 构建前端到 `dist/`                |
-| `pnpm tauri:dev`  | 启动桌面窗口（开发模式）          |
-| `pnpm tauri:build`| 构建 exe 与安装包                 |
-| `pnpm type`       | TypeScript 类型检查               |
-| `pnpm lint`       | oxlint 检查                       |
-| `pnpm format`     | oxfmt 格式化                      |
+| 命令               | 用途                              |
+| ------------------ | --------------------------------- |
+| `pnpm dev`         | 仅启动前端开发服务器              |
+| `pnpm build`       | 构建前端到 `dist/`                |
+| `pnpm tauri:dev`   | 启动桌面窗口（开发模式）          |
+| `pnpm tauri:build` | 构建 exe 与安装包                 |
+| `pnpm type`        | TypeScript 类型检查               |
+| `pnpm lint`        | oxlint 检查                       |
+| `pnpm format`      | oxfmt 格式化                      |
 
 产物位置：
 
 - 可执行文件：`src-tauri/target/release/Light_Seek.exe`
 - 安装包：`src-tauri/target/release/bundle/`
 
-构建细节、踩坑点与验证方法见 [`HANDOVER.md`](./HANDOVER.md)。
+构建细节、踩坑点与验证方法见 [`HANDOVER.md`](./HANDOVER.md)，文档索引见 [`DOCS.md`](./DOCS.md)。
 
 ## 接入新厂商
 
@@ -89,21 +126,26 @@ export const PROVIDERS: ProviderConfig[] = [
 
 ## 已知限制
 
-- **API Key 明文存储**：保存在 WebView 的 localStorage 中，未加密。设置页已提示「仅保存在本机」。后续计划改用系统凭据管理器。
+- **API Key 明文存储**：保存在 WebView 的 localStorage 中，未加密。设置页已提示「仅保存在本机」，后续计划改用系统凭据管理器。
 - **模型多模态能力未逐个标注**：预设模型的 `vision` 标记都缺省（按支持处理），非多模态模型会在服务端报错而不是本地拦截。
 - **内联附件未逐家实测**：各厂商是否接受 base64 图片 / PDF 仍需真实 Key 验证；Qwen 走 OpenAI 通道时内联 PDF 会被丢弃。
 - **部分模型不支持部分参数**：例如 `deepseek-v4-pro` 不支持服务端工具与标题生成，Qwen 通道下第三方模型的 `thinking_budget` 不被接受——已按模型裁剪，遇到新报错需在 `providers.ts` 补标记。
-- **蜂群成员只看这条 prompt**：不带会话上下文；成员回答不写入会话，卡片关闭后不可回看。
+- **蜂群成员只看这条 prompt**：不带会话上下文；成员回答保存在本次运行的卡片面板中，汇总成功后自动关闭，失败或手动停止时保留，可回看和复制，但不写入会话与导出。
+- **强制思考模型无法关闭思考**：MiniMax M4 等模型会先输出思考过程，卡片会展示「思考中」与推理内容。
 - **语音仅 DeepSeek**：依赖其专有 ASR / TTS 接口。
 - **需要 WebView2 Runtime**：Windows 10/11 自带。
 
-## 数据
+## 数据与隐私
 
-API Key 和设置保存在本机 localStorage，会话及附件原件保存在本机 IndexedDB。发送对话、上传附件和使用语音功能时，相应内容会提交给配置的 API 服务。
+API Key 和设置保存在本机 localStorage，会话及附件原件保存在本机 IndexedDB。发送对话、上传附件和使用语音功能时，相应内容会提交给你配置的 API 服务。
 
 设置中的历史导入导出使用 ZIP 格式。导入会在确认并校验成功后替换全部本地会话和附件；导出包含会话与本地可用的图片原件，不包含 API Key、设置或非图片附件原件。
 
 蜂群成员的回答只存在于运行期间的卡片里，不写入会话，也不会出现在导出中。
+
+## 关键词 / Topics
+
+`windows` · `desktop-app` · `tauri` · `rust` · `react` · `typescript` · `ai-chat` · `llm` · `chatbot` · `multi-provider` · `deepseek` · `qwen` · `minimax` · `kimi` · `glm` · `swarm` · `mixture-of-agents` · `markdown` · `katex` · `mermaid` · `local-first` · `openai-compatible`
 
 ## 许可证
 

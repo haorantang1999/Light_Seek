@@ -188,6 +188,23 @@
   font-size: 13px;
 }
 
+.thinking {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.thinkingLabel {
+  margin-bottom: 4px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+}
+
+.thinkingText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .error {
   color: var(--dsw-alias-danger, #d93025);
   font-size: 13px;

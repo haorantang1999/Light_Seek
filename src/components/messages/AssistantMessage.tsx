@@ -12,6 +12,7 @@ import { openSettings } from '../settings/settingsDialogState.js'
 import { useSettings } from '../../services/settings.js'
 import { IconButton } from '../base/IconButton.js'
 import { Button } from '../base/Button.js'
+import { showToast } from '../base/toastState.js'
 import { Markdown } from '../markdown/Markdown.js'
 import { SiteThumbnails } from '../search/SiteLogo.js'
 import { toggleSearchPanel, useSearchPanel } from '../search/searchPanelState.js'
@@ -154,7 +155,20 @@ export const AssistantMessage = memo(function AssistantMessage({
                 icon={<IconDownloadOutline16 />}
                 tooltip={t('downloadMarkdown')}
                 tooltipPlacement="bottom"
-                onClick={() => downloadMessageMarkdown(copyText)}
+                onClick={() => {
+                  void downloadMessageMarkdown(copyText).then((result) => {
+                    if (result === 'cancelled') {
+                      return
+                    }
+                    showToast(
+                      result === 'failed'
+                        ? { key: 'exportMarkdownFailed', type: 'error' }
+                        : {
+                            key: result === 'saved' ? 'markdownSaved' : 'markdownDownloadStarted',
+                          }
+                    )
+                  })
+                }}
               />
             ) : null}
             {responseText && !refused && readAloudAvailable ? (

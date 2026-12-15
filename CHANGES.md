@@ -221,3 +221,21 @@ Rust 侧的 reqwest 默认只读环境变量，不读 Windows 系统代理设置
 - **回复记录厂商**：`AssistantMessage.providerId`；`streamReply` 按回复自己的厂商选 Key / 端点 / 附件路径，
   修复蜂群汇总与切换厂商后的续写写错厂商的问题；朗读固定使用 DeepSeek 的 Key，且只在 DeepSeek 回复上提供入口。
 - **阵容校验**：打开阵容弹窗时校验记住的厂商与模型，已下线或不在列表里的回落到该厂商默认模型。
+
+### 蜂群非 DeepSeek 成员延迟高的修复
+
+- 根因一：蜂群成员按设计关闭思考，但 Qwen（OpenAI 兼容通道）在关闭时没有下发 `enable_thinking: false`，
+  qwen3 及以上模型会按默认开启思考，长时间不返回正文。现在对 qwen3+ 显式下发 `enable_thinking: false`，
+  开启时再附带 `thinking_budget`；旧 qwen 模型与托管第三方模型不下发该参数。
+- 根因二：MiniMax M4 / Kimi K3 / GLM 5.4 等强制思考模型无法关闭思考，而成员卡片只渲染正文，
+  思考期间一直显示「正在生成…」。现在卡片会订阅 `getReplyThinking`，状态显示「思考中」并流式展示思考内容。
+- 强制思考模型成员使用最低思考档位（成员按设计不深度思考），主导模型仍使用用户选择的档位。
+
+### Markdown 导出与下载
+
+- `utils/download.ts` 优先使用浏览器 File System Access API 弹出「另存为」对话框；
+  不支持或不可用时回退到 Blob 下载（链接触发前挂载到文档，兼容更多 WebView），返回
+  `saved / downloaded / cancelled / failed` 结果。
+- 单条回复与整个会话导出都会给出成功 / 开始下载 / 失败提示，用户取消不提示。
+- 导出文件名优先使用正文一级标题或会话标题（清理 Windows 非法字符并截断），后接时间戳，
+  不再只有时间戳；重复点击同一会话不会再产生一堆无法区分的 `(1)`、`(2)` 文件。

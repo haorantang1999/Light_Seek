@@ -30,7 +30,7 @@ Light_Seek 是基于 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat
 | 一键获取模型 | 完成；拉取时**过滤非对话模型**（语音 / 图像 / 向量 / 重排 / OCR / 机器翻译） |
 | 附件（全厂商） | 完成：DeepSeek 走 Files API，其余厂商走内联（图片 / PDF 转 base64、文本抽正文）；上限 图片 5 MB / PDF 10 MB / 文本 1 MB |
 | 蜂群模式 | 完成：**同一个 prompt 分发给自选模型 → 卡片流式显示 → 主导模型汇总 → 卡片关闭**；成员结果不写入会话 |
-| 一键下载 Markdown | 完成（单条 / 当前分支 / 整个会话） |
+| 一键下载 Markdown | 完成（单条 / 当前分支 / 整个会话）；优先另存为对话框，回退到默认下载目录，带结果提示，文件名取标题或时间戳 |
 | 主题色 7 套预设 | 完成 |
 | 提示词增强（隔离上下文的改写请求） | 完成，固定中等思考强度 |
 | API Key 按厂商独立存储 | 完成（明文 localStorage） |
@@ -157,6 +157,8 @@ Qwen ──── OpenAI 兼容端点 ──► 浏览器直连 ──► 厂商
   卡片面板只显示当前会话的 run；阵容弹窗记录所属输入框，切换会话自动关闭
 - 汇总成功后才关闭卡片；汇总失败或用户停止时**保留卡片**，可回看与逐卡复制成员回答
 - `AssistantMessage` 记录 `providerId`，续写 / 重传按回复自己的厂商请求（不要改回按当前厂商）
+- 成员按设计关闭思考；Qwen 的 OpenAI 通道对 qwen3+ 显式下发 `enable_thinking`，强制思考模型无法关闭，
+  卡片会展示「思考中」及推理内容，成员自身使用最低思考档位
 
 相关文件：`services/chat/swarm.ts`（成员/阵容类型、汇总提示词）、`services/chat/swarmState.ts`（弹窗开关 + 卡片状态）、`components/chatInput/SwarmRosterModal.tsx`（阵容弹窗）、`components/messages/SwarmCards.tsx`（卡片面板）、`store.ts` 的 `runSwarm`。
 
