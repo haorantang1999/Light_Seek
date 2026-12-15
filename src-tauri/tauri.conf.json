@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Light_Seek",
   "mainBinaryName": "Light_Seek",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "identifier": "com.lightseek.chat",
   "build": {
     "frontendDist": "../dist",
