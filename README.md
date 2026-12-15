@@ -31,16 +31,19 @@ One prompt goes to several models (across providers) simultaneously. Each answer
 
 *Not a naive concatenation: the manager compares the answers critically, keeps dissenting views, and gives an actionable conclusion.*
 
-## Why Light_Seek
+## Why Light_Seek: go deep on chat, not wide into agents
 
-- **A chat experience that feels ready on launch**: native Tauri 2 desktop app, fast startup, low footprint. Streaming replies, deep thinking, four effort levels, smart search, link reading, source citations, stop, and continue generation.
-- **One window, five providers**: DeepSeek / MiniMax / Kimi / Qwen / GLM, switchable from the composer; "Fetch models" pulls the official model list automatically.
-- **Signature Swarm Mode**: 2–6 members answer in parallel, across providers; live floating cards show progress; a manager model synthesizes the final response. When one model is not enough, let the models hold a meeting.
+AI apps are quickly turning into sprawling workbenches. Tool calls, task planning, multi-agent orchestration, and automation keep piling into the same window; the chat box becomes a launchpad for tasks, and the experience of simply talking gets pushed aside. Yet what people still use every day is a quiet, effortless window that understands chatting itself.
+
+Light_Seek takes the opposite direction: **it is not an agent platform and does not take over your tasks. It focuses on making the act of chatting excellent.**
+
+- **Conversation is the product**: no elaborate workflows, task boards, or permission systems. Open the window, pick a model, send a message, and spend your time on the conversation.
+- **Multiple models exist to serve conversation**: five providers — DeepSeek / MiniMax / Kimi / Qwen / GLM — with models and thinking effort switchable from the composer. Change who you are talking to mid-topic instead of being locked to one model.
+- **Swarm Mode enhances chat; it is not agent orchestration**: the same message goes to several models for full independent answers, then a manager model synthesizes consensus and disagreement. There are no tool chains or task handoffs between members; every part serves the quality of this one turn of conversation.
+- **The chat details are thorough**: deep thinking, four effort levels, smart search, link reading, source citations, conversation branches, edit-and-resend, continue generation, draft retention, prompt enhancement, voice input and read-aloud.
 - **Attachments for every provider**: drop images, PDFs, and text files into the composer. DeepSeek uses the Files API; other providers receive inline content (base64 for images/PDF, extracted text for text files).
-- **Conversation management**: multiple sessions, auto titles, rename and delete; edit prompts, regenerate, switch message branches, and keep drafts.
-- **Rich output**: Markdown, syntax highlighting, KaTeX math, and Mermaid diagrams; copy, read aloud, and one-click Markdown download (single reply / current branch / whole conversation).
-- **Prompt enhancement and voice**: rewrite prompts in one click; DeepSeek-only speech input and read-aloud.
-- **Local-first**: sessions and attachment originals stay in local IndexedDB; settings and API keys stay in local localStorage; history ZIP import/export is supported (including DeepSeek history exports).
+- **Effortless management and output**: multiple sessions, auto titles, rename and delete; Markdown, syntax highlighting, KaTeX math, and Mermaid diagrams; copy, read aloud, and one-click Markdown download (single reply / current branch / whole conversation).
+- **A local-first desktop app**: native Tauri 2 window, fast startup, low footprint; sessions and attachment originals stay in local IndexedDB, settings and API keys in local localStorage; history ZIP import/export works with DeepSeek history exports.
 - **Pleasant to look at**: Simplified Chinese and English, light and dark themes, 7 accent colors, responsive layout for narrow windows and mobile.
 
 ## Quick start
