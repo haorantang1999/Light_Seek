@@ -1,12 +1,14 @@
 # 文档地图
 
-本项目所有文档的索引，以及代码目录的职责划分。接手时先读 `HANDOVER.md`。
+本项目所有文档的索引，以及代码目录的职责划分。接手时先读 `HANDOVER.md`；接手“三接缝重构”先读 `REFACTOR_PATH.md` 与 `REFACTOR_HANDOVER.md`。
 
 ## 一、文档清单
 
 | 文档 | 读者 | 用途 | 何时更新 |
 | --- | --- | --- | --- |
 | [`HANDOVER.md`](./HANDOVER.md) | 接手开发者 | **开发交接文档**：环境、构建、架构、常见任务、验证方法、已知限制、待办、git 状态 | 架构变化、新增踩坑点、待办项状态变化 |
+| [`REFACTOR_PATH.md`](./REFACTOR_PATH.md) | 维护者、接手开发者、审核者 | **三接缝重构路径**：协议适配 → 内部事件 → 会话编排的目标架构、阶段、契约、数据迁移、验收、风险与排期 | 重构范围、阶段、接口契约、数据/验证方案变化 |
+| [`REFACTOR_HANDOVER.md`](./REFACTOR_HANDOVER.md) | 接手重构的开发者 | **重构专用交接**：当前状态、三接缝边界、数据兼容、常见任务 SOP、待办、验证、已知坑、签收清单 | 重构状态、任务、约定、当前 HEAD/工作区变化 |
 | [`DOCS.md`](./DOCS.md) | 所有人 | 本文件：文档索引与代码地图 | 新增/删除文档、目录结构调整 |
 | [`CHANGES.md`](./CHANGES.md) | 维护者、审计者 | **变更说明**：相对上游改了什么、为什么改。含两批改动的完整决策依据与跨域实测结论 | 每次相对上游的改动 |
 | [`README.zh-CN.md`](./README.zh-CN.md) | 使用者 | 产品说明、安装使用、功能列表、已知限制、许可证 | 功能面向用户的变化 |
@@ -16,6 +18,7 @@
 ### 阅读顺序建议
 
 - **接手开发**：`HANDOVER.md` → `CHANGES.md`（理解为什么这样改）→ `src/config/providers.ts`
+- **接手重构**：`REFACTOR_PATH.md` → `REFACTOR_HANDOVER.md` → `HANDOVER.md` → `CHANGES.md` → 目标文件
 - **只想构建**：`HANDOVER.md` 的「环境与构建」一节
 - **要加厂商**：`HANDOVER.md` 的「加一家新厂商」→ `CHANGES.md` 第七节（跨域实测结论）
 - **要改蜂群**：`HANDOVER.md` 的「改蜂群」→ `src/services/chat/swarm.ts`
@@ -41,6 +44,7 @@
 | 文档 | 状态 |
 | --- | --- |
 | `HANDOVER.md` | 已按当前架构重写（含 CDP 调试法、模型级能力裁剪、蜂群链路、错误处理、Markdown 下载、GitHub Release 流程） |
+| `REFACTOR_PATH.md` / `REFACTOR_HANDOVER.md` | 2026-12-15 新增：三接缝重构路径与重构专用交接（基于当前工作树 + 未提交的模型级搜索/思考改动） |
 | `CHANGES.md` | 已补第二批改动（第九节），并更正了「终端启动会白屏」的误判 |
 | `README.zh-CN.md` / `README.md` | 已按当前功能重写（产品主张、界面截图、五家厂商、附件、蜂群、已知限制） |
 | `DOCS.md` | 本文件，代码地图与键名已更新 |
@@ -83,6 +87,8 @@ Light_Seek/
 │   ├── tauri.conf.json            窗口与打包配置
 │   └── .cargo/config.toml         本机 cargo 代理（已 gitignore，勿提交）
 ├── HANDOVER.md                    开发交接文档
+├── REFACTOR_PATH.md               ★ 三接缝重构路径（协议适配 → 内部事件 → 会话编排）
+├── REFACTOR_HANDOVER.md           ★ 重构开发交接（状态/边界/SOP/验收）
 ├── DOCS.md                        本文件
 ├── CHANGES.md                     变更说明
 ├── docs/screenshots/              README 使用的界面截图
@@ -105,6 +111,9 @@ Light_Seek/
 
 **上游代码尽量不动**：`src/services/api/{types,parseEvent,sse}.ts` 与 `src/services/chat/db.ts`
 是上游的协议与存储实现，二开只在其外围加适配层。这条原则让上游升级时的冲突面最小。
+
+> 注：2026-12-15 起进入“三接缝重构”评审/执行期，`providers.ts` / `client.ts` / `parseEvent.ts` / `store.ts`
+> 的边界调整以 [`REFACTOR_PATH.md`](./REFACTOR_PATH.md) 为准；重构实现前，上表仍适用于日常小改。
 
 ### 不可改的键名
 
