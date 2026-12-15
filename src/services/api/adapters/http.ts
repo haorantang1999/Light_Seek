@@ -2,6 +2,9 @@ import { fetch as tauriFetch } from '@tauri-apps/plugin-http'
 import { translate, type TranslationMessage } from '../../../i18n/index.js'
 import type { AuthScheme, Channel, HttpFetcher } from './types.js'
 
+export const APP_VERSION = '0.1.4'
+export const DEFAULT_USER_AGENT = `LightSeek/${APP_VERSION}`
+
 /**
  * 桌面端由 Rust 侧发起请求，绕开 WebView 的跨域限制与浏览器 UA 限制。
  * 浏览器开发模式或 Node 测试环境下回退到原生 fetch。
@@ -229,4 +232,31 @@ export const extractModelList = (payload: unknown): unknown[] => {
     ? payload
     : (root?.data ?? root?.models ?? root?.result ?? output?.models ?? output?.data)
   return Array.isArray(list) ? list : []
+}
+
+/** 从模型列表响应中去重提取模型 ID（供 Anthropic / OpenAI 兼容适配器共用） */
+export const extractUniqueModelIds = (
+  payload: unknown,
+  predicate: (id: string) => boolean
+): string[] => {
+  const seen = new Set<string>()
+  const ids: string[] = []
+  for (const item of extractModelList(payload)) {
+    let id = ''
+    if (typeof item === 'string') {
+      id = item.trim()
+    } else if (item && typeof item === 'object') {
+      const record = item as Record<string, unknown>
+      const raw = record.id ?? record.model ?? record.name
+      if (typeof raw === 'string') {
+        id = raw.trim()
+      }
+    }
+    if (!id || seen.has(id) || !predicate(id)) {
+      continue
+    }
+    seen.add(id)
+    ids.push(id)
+  }
+  return ids
 }

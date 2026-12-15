@@ -186,8 +186,30 @@ const initialFetchedModels = (): Record<string, FetchedModel[]> => {
           return [{ id: item.trim() }]
         }
         if (item && typeof item === 'object') {
-          const { id: modelId } = item as { id?: unknown }
-          return typeof modelId === 'string' && modelId.trim() ? [{ id: modelId.trim() }] : []
+          const record = item as {
+            id?: unknown
+            label?: unknown
+            recommendedApi?: unknown
+            thinking?: unknown
+          }
+          if (typeof record.id !== 'string' || !record.id.trim()) {
+            return []
+          }
+          const model: FetchedModel = { id: record.id.trim() }
+          if (typeof record.label === 'string' && record.label.trim()) {
+            model.label = record.label.trim()
+          }
+          if (record.recommendedApi === 'anthropic' || record.recommendedApi === 'openai') {
+            model.recommendedApi = record.recommendedApi
+          }
+          if (
+            record.thinking === 'toggle' ||
+            record.thinking === 'forced' ||
+            record.thinking === 'none'
+          ) {
+            model.thinking = record.thinking
+          }
+          return [model]
         }
         return []
       })
@@ -229,7 +251,7 @@ const allModelOptions = (
   const known = new Set(preset.map((item) => item.value))
   const extra = (fetched[provider.id] ?? [])
     .filter((item) => !known.has(item.id))
-    .map((item) => ({ value: item.id, label: item.id }))
+    .map((item) => ({ value: item.id, label: item.label ?? item.id }))
   return [...preset, ...extra]
 }
 

@@ -1411,7 +1411,8 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
               (providerId === useSettings.getState().providerId
                 ? currentModel()
                 : getProvider(providerId).defaultModel),
-            system: SYSTEM_PROMPT,
+            // 仅 DeepSeek 携带其官方身份系统提示，避免非 DeepSeek 厂商收到错误身份声明
+            system: providerId === 'deepseek' ? SYSTEM_PROMPT : '',
             messages,
             thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
             search: initial.search ?? false,

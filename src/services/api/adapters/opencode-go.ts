@@ -1,11 +1,22 @@
-import { isChatModel, modelSpecsFor, type ProviderConfig } from '../../../config/providers.js'
+import {
+  isChatModel,
+  modelSpecsFor,
+  type FetchedModel,
+  type ProviderConfig,
+} from '../../../config/providers.js'
 import type { CreateMessageRequest, MessageStreamEvent } from '../types.js'
 import {
   buildAnthropicWireBody,
   completeAnthropicEndpoint,
   streamAnthropicEndpoint,
 } from './anthropic.js'
-import { ApiError, authHeaders, extractModelList, sendRequest } from './http.js'
+import {
+  ApiError,
+  authHeaders,
+  DEFAULT_USER_AGENT,
+  extractModelList,
+  sendRequest,
+} from './http.js'
 import {
   buildOpenAIBody,
   completeOpenAIEndpoint,
@@ -167,6 +178,8 @@ export const parseOpenCodeModels = (
 
 export type OpenCodeGoAdapterOptions = {
   fetcher?: HttpFetcher
+  /** 从持久化配置读取已拉取模型的元数据（解决重启后 recommendedApi 丢失） */
+  getSavedModel?: (modelId: string) => FetchedModel | undefined
 }
 
 /**
@@ -203,19 +216,25 @@ export const createOpenCodeGoAdapter = (
     }
   }
 
-  const resolveModel = (modelId: string): ModelSpec =>
-    specCache.get(modelId) ?? {
+  const resolveModel = (modelId: string): ModelSpec => {
+    const cached = specCache.get(modelId)
+    if (cached) {
+      return cached
+    }
+    const saved = options.getSavedModel?.(modelId)
+    return {
       id: modelId,
-      label: modelId,
+      label: saved?.label ?? modelId,
       context: 128000,
       output: provider.maxTokens,
       inputModalities: ['text'],
-      thinking: 'toggle',
+      thinking: saved?.thinking ?? 'toggle',
       search: 'none',
       tools: false,
-      recommendedApi: 'anthropic',
+      recommendedApi: saved?.recommendedApi ?? 'anthropic',
       source: 'fetched',
     }
+  }
 
   return {
     id: provider.id,
@@ -234,7 +253,7 @@ export const createOpenCodeGoAdapter = (
           method: 'GET',
           headers: {
             ...authHeaders('bearer', apiKey),
-            'User-Agent': 'LightSeek/0.1.4',
+            'User-Agent': DEFAULT_USER_AGENT,
           },
           signal,
         },

@@ -20,7 +20,7 @@ import type {
 import {
   ApiError,
   authHeaders,
-  extractModelList,
+  extractUniqueModelIds,
   isErrorPayload,
   localMessageFor,
   readBodyMessage,
@@ -374,36 +374,18 @@ export const createOpenAICompatibleAdapter = (
         options.fetcher
       )
       const payload: unknown = await response.json().catch(() => null)
-      const seen = new Set<string>()
-      const models: ModelSpec[] = []
-      for (const item of extractModelList(payload)) {
-        let id = ''
-        if (typeof item === 'string') {
-          id = item.trim()
-        } else if (item && typeof item === 'object') {
-          const record = item as Record<string, unknown>
-          const raw = record.id ?? record.model ?? record.name
-          if (typeof raw === 'string') {
-            id = raw.trim()
-          }
-        }
-        if (!id || seen.has(id) || !isChatModel(id)) {
-          continue
-        }
-        seen.add(id)
-        models.push({
-          id,
-          label: id,
-          context: 128000,
-          output: provider.maxTokens,
-          inputModalities: ['text', 'image'],
-          thinking: modelThinkingMode(provider.id, id),
-          search: modelSupportsSearch(provider.id, id) ? (provider.search ?? 'none') : 'none',
-          tools: false,
-          recommendedApi: 'openai',
-          source: 'fetched',
-        })
-      }
+      const models: ModelSpec[] = extractUniqueModelIds(payload, isChatModel).map((id) => ({
+        id,
+        label: id,
+        context: 128000,
+        output: provider.maxTokens,
+        inputModalities: ['text', 'image'],
+        thinking: modelThinkingMode(provider.id, id),
+        search: modelSupportsSearch(provider.id, id) ? (provider.search ?? 'none') : 'none',
+        tools: false,
+        recommendedApi: 'openai',
+        source: 'fetched',
+      }))
       if (models.length === 0) {
         throw new ApiError('protocol', { key: 'modelsEmptyResponse' })
       }

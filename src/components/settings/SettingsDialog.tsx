@@ -389,14 +389,14 @@ const FetchModelsSetting = () => {
     if (loading) {
       return
     }
-    if (!apiKey) {
+    if (!apiKey && !getProvider(providerId).publicModels) {
       setStatus({ key: 'settingsFetchModelsNeedKey', error: true })
       return
     }
     setLoading(true)
     setStatus(null)
     try {
-      const ids = await fetchModels(apiKey)
+      const ids = await fetchModels(apiKey ?? '')
       setFetchedModels(providerId, ids)
       setStatus({ key: 'settingsFetchModelsSuccess', params: { count: String(ids.length) } })
     } catch (error) {

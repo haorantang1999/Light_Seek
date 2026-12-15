@@ -75,7 +75,12 @@ export const useVoiceInput = (onText: (text: string) => void) => {
       controller = new AbortController()
       controllerRef.current = controller
       setStatus('transcribing')
-      const text = await transcribe(useSettings.getState().apiKey ?? '', audio, controller.signal)
+      // 语音转写固定请求 DeepSeek 端点，始终使用 DeepSeek 的 Key（与朗读保持一致）
+      const text = await transcribe(
+        useSettings.getState().apiKeys.deepseek ?? '',
+        audio,
+        controller.signal
+      )
       if (controller.signal.aborted || operationRef.current !== operation) {
         return
       }

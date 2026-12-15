@@ -25,10 +25,10 @@
 | 项 | 值 |
 | --- | --- |
 | 仓库 | `F:\Automation\Light_Seek` |
-| 分支 | `refactor/01-adapter`（基于 `light_seek-dev` 的 `4d3eded` 切出） |
-| 基线提交 | `9be0800`（feat: 模型级思考/搜索能力与菜单定位修复）→ `4d3eded`（docs: 新增三接缝重构路径与交接文档） |
+| 分支 | `light_seek-dev`（唯一活跃分支，已合并收敛 `refactor/01-adapter` 并推送 `origin/light_seek-dev`） |
+| 基线提交 | `9be0800`（feat: 模型级思考/搜索能力与菜单定位修复）→ `4d3eded`（docs: 重构文档）→ `c96fb1d`（Phase 0/1 适配层）→ 收敛修复 |
 | 版本 | `0.1.4`（`package.json` / `tauri.conf.json` / `Cargo.toml`） |
-| 工作区 | Phase 0 + Phase 1 已在 `refactor/01-adapter` 完成并提交；`.workbuddy/` 仍按约定不提交 |
+| 工作区 | 干净（仅剩未跟踪 `.workbuddy/`，按约定不提交） |
 
 **截至本文生成时，存在 15 个文件的未提交改动（非本交接文档引入；另有本重构新增的 `REFACTOR_PATH.md`、`REFACTOR_HANDOVER.md` 与 `DOCS.md` 索引更新）**：
 

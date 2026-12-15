@@ -1,11 +1,9 @@
-import { getProvider, PROVIDERS, type ProviderConfig } from '../../../config/providers.js'
+import { getProvider, type FetchedModel, type ProviderConfig } from '../../../config/providers.js'
 import { createAnthropicAdapter } from './anthropic.js'
+import { APP_VERSION, DEFAULT_USER_AGENT } from './http.js'
 import { createOpenAICompatibleAdapter } from './openai-compatible.js'
 import { createOpenCodeGoAdapter } from './opencode-go.js'
 import type { HttpFetcher, ProviderAdapter, RequestContext, RequestPurpose } from './types.js'
-
-export const APP_VERSION = '0.1.4'
-export const DEFAULT_USER_AGENT = `LightSeek/${APP_VERSION}`
 
 const createRandomId = (): string => {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -19,15 +17,29 @@ export const createEphemeralSessionId = (prefix: string): string => `${prefix}:$
 
 export const createAdapterForProvider = (
   provider: ProviderConfig,
-  fetcher?: HttpFetcher
+  fetcher?: HttpFetcher,
+  getSavedModel?: (providerId: string, modelId: string) => FetchedModel | undefined
 ): ProviderAdapter => {
   if (provider.id === 'opencode-go') {
-    return createOpenCodeGoAdapter(provider, { fetcher })
+    return createOpenCodeGoAdapter(provider, {
+      fetcher,
+      getSavedModel: getSavedModel ? (modelId) => getSavedModel(provider.id, modelId) : undefined,
+    })
   }
   if (provider.openai) {
     return createOpenAICompatibleAdapter(provider, { fetcher })
   }
   return createAnthropicAdapter(provider, { fetcher })
+}
+
+let savedModelResolver: ((providerId: string, modelId: string) => FetchedModel | undefined) | null =
+  null
+
+/** 注册持久化模型元数据查询器（由 client.ts 在启动时注入，避免 adapters 反向依赖 settings） */
+export const setSavedModelResolver = (
+  resolver: (providerId: string, modelId: string) => FetchedModel | undefined
+): void => {
+  savedModelResolver = resolver
 }
 
 const adapterCache = new Map<string, ProviderAdapter>()
@@ -37,15 +49,13 @@ export const getAdapter = (providerId: string): ProviderAdapter => {
   const provider = getProvider(providerId)
   let adapter = adapterCache.get(provider.id)
   if (!adapter) {
-    adapter = createAdapterForProvider(provider)
+    adapter = createAdapterForProvider(provider, undefined, (pid, mid) =>
+      savedModelResolver?.(pid, mid)
+    )
     adapterCache.set(provider.id, adapter)
   }
   return adapter
 }
-
-/** 列出所有已启用提供方的适配器 */
-export const listAdapters = (): ProviderAdapter[] =>
-  PROVIDERS.filter((provider) => provider.enabled).map((provider) => getAdapter(provider.id))
 
 /** 构造统一请求上下文；不声明 requiresSession 的厂商不分配 sessionId */
 export const buildRequestContext = (params: {

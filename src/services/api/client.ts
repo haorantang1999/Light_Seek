@@ -14,9 +14,9 @@ import {
   FILES_BETA,
   getAdapter,
   sendRequest,
+  setSavedModelResolver,
   type ApiErrorKind,
   type RequestPurpose,
-  type UsageSnapshot,
 } from './adapters/index.js'
 import type {
   CreateMessageRequest,
@@ -28,6 +28,10 @@ import type {
 } from './types.js'
 
 export { ApiError, type ApiErrorKind }
+
+setSavedModelResolver((providerId, modelId) =>
+  useSettings.getState().fetchedModels[providerId]?.find((item) => item.id === modelId)
+)
 
 /** 当前生效的提供方；随设置中的 providerId 变化 */
 const currentProvider = (): ProviderConfig => getProvider(useSettings.getState().providerId)
@@ -72,28 +76,12 @@ export const fetchModels = async (apiKey: string, signal?: AbortSignal): Promise
     throw new ApiError('http', { key: 'modelsUnsupportedByProvider' })
   }
   const specs = await adapter.listModels({ apiKey, signal })
-  return specs.map((spec) => ({ id: spec.id }))
-}
-
-/** 读取提供方用量/额度快照（如 OpenCode Go 的 /v1/usage）；不支持时返回 null */
-export const readProviderUsage = async (
-  providerId?: string,
-  signal?: AbortSignal
-): Promise<UsageSnapshot | null> => {
-  const state = useSettings.getState()
-  const provider = providerId ? getProvider(providerId) : currentProvider()
-  const adapter = getAdapter(provider.id)
-  if (!adapter.readUsage) {
-    return null
-  }
-  const apiKey = providerId ? (state.apiKeys[provider.id] ?? '') : (state.apiKey ?? '')
-  const ctx = buildRequestContext({
-    providerId: provider.id,
-    modelId: provider.defaultModel,
-    apiKey,
-    purpose: 'usage',
-  })
-  return adapter.readUsage(ctx, signal)
+  return specs.map((spec) => ({
+    id: spec.id,
+    ...(spec.label && spec.label !== spec.id ? { label: spec.label } : {}),
+    ...(spec.recommendedApi ? { recommendedApi: spec.recommendedApi } : {}),
+    ...(spec.thinking ? { thinking: spec.thinking } : {}),
+  }))
 }
 
 /**

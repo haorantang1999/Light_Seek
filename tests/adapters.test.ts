@@ -355,4 +355,18 @@ describe('Phase 1: OpenCode Go adapter, header isolation & model filtering', () 
     })
     assert.equal(custom.channel, 'rust')
   })
+
+  it('preserves persisted OpenCode Go recommendedApi across reloads via getSavedModel', () => {
+    const goProvider = getProvider('opencode-go')
+    const adapter = createOpenCodeGoAdapter(goProvider, {
+      getSavedModel: (id) =>
+        id === 'persisted-openai-model'
+          ? { id, label: 'Persisted OpenAI', recommendedApi: 'openai', thinking: 'forced' }
+          : undefined,
+    })
+    const spec = adapter.resolveModel!('persisted-openai-model')
+    assert.equal(spec.recommendedApi, 'openai')
+    assert.equal(spec.thinking, 'forced')
+    assert.equal(spec.label, 'Persisted OpenAI')
+  })
 })

@@ -12,7 +12,7 @@ import type { CreateMessageRequest, MessageParam, MessageStreamEvent } from '../
 import {
   ApiError,
   authHeaders,
-  extractModelList,
+  extractUniqueModelIds,
   isErrorPayload,
   localMessageFor,
   readBodyMessage,
@@ -104,38 +104,18 @@ export const buildAnthropicWireBody = (
   return wire
 }
 
-const parseBasicModels = (payload: unknown, provider: ProviderConfig): ModelSpec[] => {
-  const seen = new Set<string>()
-  const specs: ModelSpec[] = []
-  for (const item of extractModelList(payload)) {
-    let id = ''
-    if (typeof item === 'string') {
-      id = item.trim()
-    } else if (item && typeof item === 'object') {
-      const record = item as Record<string, unknown>
-      const raw = record.id ?? record.model ?? record.name
-      if (typeof raw === 'string') {
-        id = raw.trim()
-      }
-    }
-    if (!id || seen.has(id) || !isChatModel(id)) {
-      continue
-    }
-    seen.add(id)
-    specs.push({
-      id,
-      label: id,
-      context: 128000,
-      output: provider.maxTokens,
-      inputModalities: ['text', 'image', 'pdf'],
-      thinking: modelThinkingMode(provider.id, id),
-      search: modelSupportsSearch(provider.id, id) ? (provider.search ?? 'none') : 'none',
-      tools: provider.deepseekExtensions ? modelSupportsServerTools(provider.id, id) : false,
-      source: 'fetched',
-    })
-  }
-  return specs
-}
+const parseBasicModels = (payload: unknown, provider: ProviderConfig): ModelSpec[] =>
+  extractUniqueModelIds(payload, isChatModel).map((id) => ({
+    id,
+    label: id,
+    context: 128000,
+    output: provider.maxTokens,
+    inputModalities: ['text', 'image', 'pdf'],
+    thinking: modelThinkingMode(provider.id, id),
+    search: modelSupportsSearch(provider.id, id) ? (provider.search ?? 'none') : 'none',
+    tools: provider.deepseekExtensions ? modelSupportsServerTools(provider.id, id) : false,
+    source: 'fetched',
+  }))
 
 export type AnthropicAdapterOptions = {
   fetcher?: HttpFetcher

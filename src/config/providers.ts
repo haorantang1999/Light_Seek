@@ -54,8 +54,13 @@ export const isChatModel = (id: string): boolean => {
   return !NON_CHAT_KEYWORDS.some((keyword) => lower.includes(keyword))
 }
 
-/** 拉取到的模型：只有 id；模型归属由「当前厂商」决定，不再按厂商分组 */
-export type FetchedModel = { id: string }
+/** 拉取到的模型；兼容旧版只存 id，同时可选保留元数据（如 OpenCode Go 的 recommendedApi / thinking） */
+export type FetchedModel = {
+  id: string
+  label?: string
+  recommendedApi?: 'anthropic' | 'openai'
+  thinking?: ThinkingMode
+}
 
 export interface ModelConfig {
   id: string
@@ -128,6 +133,8 @@ export interface ProviderConfig {
   channel?: Channel
   /** 是否为实验性 BYOK 接入（UI 展示风险与非官方提示） */
   experimental?: boolean
+  /** 模型列表端点是否无需 API Key 即可拉取（如 OpenCode Go 的公开 /v1/models） */
+  publicModels?: boolean
   /**
    * 当前通道内置联网搜索的实现方式：
    * - deepseek：DeepSeek 服务端工具（deepseek_web_search）；
@@ -258,6 +265,7 @@ export const PROVIDERS: ProviderConfig[] = [
     defaultModel: 'kimi-k2.5',
     enabled: true,
     experimental: true,
+    publicModels: true,
     channel: 'rust',
     models: [
       { id: 'kimi-k2.5', label: 'Kimi K2.5 (Go)', recommendedApi: 'anthropic' },
