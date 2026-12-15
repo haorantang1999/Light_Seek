@@ -36,13 +36,13 @@
 
 ## 二、同步状态
 
-四份文档已于 **2026-12-14** 按当前代码同步：
+文档已于 **2026-12-15** 按当前代码与发布状态同步：
 
 | 文档 | 状态 |
 | --- | --- |
-| `HANDOVER.md` | 已按当前架构重写（含 CDP 调试法、模型级能力裁剪、蜂群链路） |
+| `HANDOVER.md` | 已按当前架构重写（含 CDP 调试法、模型级能力裁剪、蜂群链路、错误处理、Markdown 下载、GitHub Release 流程） |
 | `CHANGES.md` | 已补第二批改动（第九节），并更正了「终端启动会白屏」的误判 |
-| `README.zh-CN.md` / `README.md` | 已按当前功能重写（五家厂商、附件、蜂群、已知限制） |
+| `README.zh-CN.md` / `README.md` | 已按当前功能重写（产品主张、界面截图、五家厂商、附件、蜂群、已知限制） |
 | `DOCS.md` | 本文件，代码地图与键名已更新 |
 
 ## 三、代码地图
@@ -85,6 +85,7 @@ Light_Seek/
 ├── HANDOVER.md                    开发交接文档
 ├── DOCS.md                        本文件
 ├── CHANGES.md                     变更说明
+├── docs/screenshots/              README 使用的界面截图
 └── README.md / README.zh-CN.md    产品说明
 ```
 
