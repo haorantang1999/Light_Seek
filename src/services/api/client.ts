@@ -84,6 +84,7 @@ export const fetchModels = async (apiKey: string, signal?: AbortSignal): Promise
     ...(spec.label && spec.label !== spec.id ? { label: spec.label } : {}),
     ...(spec.recommendedApi ? { recommendedApi: spec.recommendedApi } : {}),
     ...(spec.thinking ? { thinking: spec.thinking } : {}),
+    ...(spec.inputModalities.length > 0 ? { inputModalities: spec.inputModalities } : {}),
   }))
 }
 

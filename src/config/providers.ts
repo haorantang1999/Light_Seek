@@ -54,12 +54,13 @@ export const isChatModel = (id: string): boolean => {
   return !NON_CHAT_KEYWORDS.some((keyword) => lower.includes(keyword))
 }
 
-/** 拉取到的模型；兼容旧版只存 id，同时可选保留元数据（如 OpenCode Go 的 recommendedApi / thinking） */
+/** 拉取到的模型；兼容旧版只存 id，同时可选保留元数据（如 OpenCode Go 的 recommendedApi / thinking / inputModalities） */
 export type FetchedModel = {
   id: string
   label?: string
   recommendedApi?: 'anthropic' | 'openai'
   thinking?: ThinkingMode
+  inputModalities?: ModelSpec['inputModalities']
 }
 
 export interface ModelConfig {
@@ -67,9 +68,11 @@ export interface ModelConfig {
   label: string
   /**
    * 是否支持图片与 PDF 输入；缺省表示未知（按支持处理）。
-   * 明确设为 false 时，内联图片/PDF 会在发送前被拦截并提示。
+   * 明确设为 false 时，图片（及未转文本的 PDF）会在发送前被本地拦截并提示。
    */
   vision?: boolean
+  /** 明确标注支持的输入模态；缺省时由 vision 与通道推断 */
+  inputModalities?: ModelSpec['inputModalities']
   /**
    * 是否支持 DeepSeek 服务端工具（联网搜索 / 阅读链接）与标题生成；缺省按支持处理。
    * 明确设为 false 时请求体不再带 tools 与 title，否则接口会直接报错。
@@ -153,9 +156,9 @@ export const PROVIDERS: ProviderConfig[] = [
     defaultModel: 'deepseek-flash',
     enabled: true,
     models: [
-      { id: 'deepseek-flash', label: 'DeepSeek Flash' },
-      // 接口明确返回：该模型不支持服务端工具与标题生成，需改用 deepseek-flash
-      { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', serverTools: false },
+      { id: 'deepseek-flash', label: 'DeepSeek Flash', vision: true },
+      // 接口明确返回：该模型为纯文本模型，不支持图片与服务端工具/标题生成
+      { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', vision: false, serverTools: false },
     ],
     auth: 'both',
     effortField: 'output_config',
@@ -174,9 +177,26 @@ export const PROVIDERS: ProviderConfig[] = [
     defaultModel: 'MiniMax-M4',
     enabled: true,
     models: [
-      { id: 'MiniMax-M4', label: 'MiniMax M4', thinking: 'forced' },
-      { id: 'MiniMax-M3.1-Flash', label: 'MiniMax M3.1 Flash', thinking: 'forced' },
-      { id: 'MiniMax-M3', label: 'MiniMax M3' },
+      {
+        id: 'MiniMax-M4',
+        label: 'MiniMax M4',
+        thinking: 'forced',
+        vision: true,
+        inputModalities: ['text', 'image'],
+      },
+      {
+        id: 'MiniMax-M3.1-Flash',
+        label: 'MiniMax M3.1 Flash',
+        thinking: 'forced',
+        vision: true,
+        inputModalities: ['text', 'image'],
+      },
+      {
+        id: 'MiniMax-M3',
+        label: 'MiniMax M3',
+        vision: true,
+        inputModalities: ['text', 'image'],
+      },
     ],
     auth: 'both',
     effortField: 'output_config',
@@ -196,9 +216,24 @@ export const PROVIDERS: ProviderConfig[] = [
     defaultModel: 'kimi-k3.1-pro',
     enabled: true,
     models: [
-      { id: 'kimi-k3.1-pro', label: 'Kimi K3.1 Pro' },
-      { id: 'kimi-k3.1-pro-highspeed', label: 'Kimi K3.1 Pro 高速' },
-      { id: 'kimi-k3', label: 'Kimi K3' },
+      {
+        id: 'kimi-k3.1-pro',
+        label: 'Kimi K3.1 Pro',
+        vision: true,
+        inputModalities: ['text', 'image'],
+      },
+      {
+        id: 'kimi-k3.1-pro-highspeed',
+        label: 'Kimi K3.1 Pro 高速',
+        vision: true,
+        inputModalities: ['text', 'image'],
+      },
+      {
+        id: 'kimi-k3',
+        label: 'Kimi K3',
+        vision: true,
+        inputModalities: ['text', 'image'],
+      },
     ],
     auth: 'bearer',
     effortField: 'output_config',
@@ -217,9 +252,9 @@ export const PROVIDERS: ProviderConfig[] = [
     defaultModel: 'qwen4-max',
     enabled: true,
     models: [
-      { id: 'qwen4-max', label: 'Qwen4 Max' },
-      { id: 'qwen3.8-max', label: 'Qwen3.8 Max' },
-      { id: 'qwen3.8-flash', label: 'Qwen3.8 Flash' },
+      { id: 'qwen4-max', label: 'Qwen4 Max', vision: true },
+      { id: 'qwen3.8-max', label: 'Qwen3.8 Max', vision: true },
+      { id: 'qwen3.8-flash', label: 'Qwen3.8 Flash', vision: true },
     ],
     auth: 'both',
     effortField: 'output_config',
@@ -244,9 +279,15 @@ export const PROVIDERS: ProviderConfig[] = [
     defaultModel: 'glm-5.4',
     enabled: true,
     models: [
-      { id: 'glm-5.4', label: 'GLM 5.4', thinking: 'forced' },
-      { id: 'glm-5.3', label: 'GLM 5.3', thinking: 'forced' },
-      { id: 'glm-5.2', label: 'GLM 5.2' },
+      {
+        id: 'glm-5.4',
+        label: 'GLM 5.4',
+        thinking: 'forced',
+        vision: true,
+        inputModalities: ['text', 'image', 'pdf'],
+      },
+      { id: 'glm-5.3', label: 'GLM 5.3', thinking: 'forced', vision: false },
+      { id: 'glm-5.2', label: 'GLM 5.2', vision: false },
     ],
     auth: 'both',
     effortField: 'reasoning_effort',
@@ -268,9 +309,25 @@ export const PROVIDERS: ProviderConfig[] = [
     publicModels: true,
     channel: 'rust',
     models: [
-      { id: 'kimi-k2.5', label: 'Kimi K2.5 (Go)', recommendedApi: 'anthropic' },
-      { id: 'glm-5', label: 'GLM-5 (Go)', recommendedApi: 'anthropic' },
-      { id: 'minimax-m2.5', label: 'MiniMax M2.5 (Go)', recommendedApi: 'anthropic' },
+      {
+        id: 'kimi-k2.5',
+        label: 'Kimi K2.5 (Go)',
+        recommendedApi: 'anthropic',
+        vision: true,
+        inputModalities: ['text', 'image'],
+      },
+      {
+        id: 'glm-5',
+        label: 'GLM-5 (Go)',
+        recommendedApi: 'anthropic',
+        vision: false,
+      },
+      {
+        id: 'minimax-m2.5',
+        label: 'MiniMax M2.5 (Go)',
+        recommendedApi: 'anthropic',
+        vision: false,
+      },
     ],
     auth: 'bearer',
     effortField: 'output_config',
@@ -370,11 +427,11 @@ export const getModelSpec = (
     ? (provider.search ?? 'none')
     : 'none'
   const inputModalities: ModelSpec['inputModalities'] =
-    preset?.vision === false
+    preset?.inputModalities ??
+    (preset?.vision === false
       ? ['text']
-      : recommendedApi === 'openai'
-        ? ['text', 'image']
-        : ['text', 'image', 'pdf']
+      : fetched?.inputModalities ??
+        (recommendedApi === 'openai' ? ['text', 'image'] : ['text', 'image', 'pdf']))
   return {
     id,
     label: preset?.label ?? fetched?.label ?? id,

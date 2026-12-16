@@ -28,6 +28,7 @@ import {
   setThinking,
   useSettings,
 } from '../../services/settings.js'
+import { shouldExtractPdfText } from '../../services/chat/runtime/requestPrep.js'
 import {
   PROVIDERS,
   getProvider,
@@ -129,8 +130,9 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     if (files.length === 0 || useChatStore.getState().importingHistory) {
       return
     }
-    // 图片与 PDF 需要模型支持视觉；文本文件任何模型都能读
-    if (files.some((file) => needsVision(file.name)) && !modelSupportsVision()) {
+    // 图片与原生 PDF 需要模型支持视觉；走客户端文本提取的 PDF 不受视觉能力限制
+    const pdfAsText = !getProvider(useSettings.getState().providerId).files && shouldExtractPdfText()
+    if (files.some((file) => needsVision(file.name, pdfAsText)) && !modelSupportsVision()) {
       showToast({ key: 'uploadModelNoVision', type: 'error' })
       return
     }

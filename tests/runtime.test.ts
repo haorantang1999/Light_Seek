@@ -104,7 +104,8 @@ describe('Phase 3: runtime modules (titleService, state, requestPrep)', () => {
         },
       })
       assert.equal(shouldExtractPdfText('qwen', 'qwen4-max'), true)
-      assert.equal(shouldExtractPdfText('minimax', 'MiniMax-M4'), false)
+      assert.equal(shouldExtractPdfText('minimax', 'MiniMax-M4'), true)
+      assert.equal(shouldExtractPdfText('glm', 'glm-5.4'), false)
       assert.equal(shouldExtractPdfText('opencode-go', 'go-openai-m'), true)
     } finally {
       useSettings.setState({ fetchedModels: prevFetched })

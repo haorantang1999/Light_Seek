@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { getModelSpec, getProvider } from '../src/config/providers.js'
-import { useSettings } from '../src/services/settings.js'
+import { modelSupportsVision, useSettings } from '../src/services/settings.js'
 import '../src/services/api/client.js'
 import {
   buildAnthropicWireBody,
@@ -241,6 +241,65 @@ describe('Phase 1: OpenCode Go adapter, header isolation & model filtering', () 
     assert.equal(models[0].quota?.monthly, 50)
     assert.equal(models[1].recommendedApi, 'openai')
     assert.equal(models[1].thinking, 'forced')
+  })
+
+  it('normalizes MIME modalities (image/jpeg, application/pdf) and chat-completions routing', () => {
+    const models = parseOpenCodeModels({
+      data: [
+        {
+          id: 'deepseek-v4.1-flash',
+          type: 'chat',
+          recommended_api: 'chat-completions',
+          modalities: { input: ['text', 'image/jpeg', 'image/png'] },
+        },
+        {
+          id: 'deepseek-v4-pro',
+          type: 'chat',
+          recommended_api: 'chat-completions',
+          modalities: { input: ['text'] },
+        },
+        {
+          id: 'claude-haiku-5-5',
+          type: 'chat',
+          recommended_api: 'messages',
+          modalities: { input: ['text', 'image/png', 'application/pdf'] },
+        },
+      ],
+    })
+    assert.equal(models[0].recommendedApi, 'openai')
+    assert.deepEqual(models[0].inputModalities, ['text', 'image'])
+    assert.equal(models[1].recommendedApi, 'openai')
+    assert.deepEqual(models[1].inputModalities, ['text'])
+    assert.equal(models[2].recommendedApi, 'anthropic')
+    assert.deepEqual(models[2].inputModalities, ['text', 'image', 'pdf'])
+  })
+
+  it('blocks non-vision preset and fetched models locally via modelSupportsVision', () => {
+    assert.equal(modelSupportsVision('deepseek-flash', 'deepseek'), true)
+    assert.equal(modelSupportsVision('deepseek-v4-pro', 'deepseek'), false)
+    assert.equal(modelSupportsVision('glm-5.4', 'glm'), true)
+    assert.equal(modelSupportsVision('glm-5.3', 'glm'), false)
+    assert.equal(modelSupportsVision('glm-5.2', 'glm'), false)
+    assert.equal(modelSupportsVision('MiniMax-M4', 'minimax'), true)
+    assert.equal(modelSupportsVision('kimi-k3.1-pro', 'kimi'), true)
+    assert.equal(modelSupportsVision('qwen4-max', 'qwen'), true)
+
+    const prevFetched = useSettings.getState().fetchedModels
+    try {
+      useSettings.setState({
+        fetchedModels: {
+          ...prevFetched,
+          'opencode-go': [
+            { id: 'text-only-go', inputModalities: ['text'] },
+            { id: 'vision-go', inputModalities: ['text', 'image'] },
+          ],
+        },
+      })
+      assert.equal(modelSupportsVision('text-only-go', 'opencode-go'), false)
+      assert.equal(modelSupportsVision('vision-go', 'opencode-go'), true)
+    } finally {
+      useSettings.setState({ fetchedModels: prevFetched })
+    }
   })
 
   it('routes OpenCode Go streaming over Anthropic and OpenAI endpoints with mock fetch', async () => {

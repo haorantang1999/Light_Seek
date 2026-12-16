@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { extractPdfText } from '../src/services/pdfText.js'
 import { ApiError, uploadFile } from '../src/services/api/client.js'
 import { readInlineData } from '../src/services/attachments.js'
+import { inlineUser, prepareFiles, shouldExtractPdfText } from '../src/services/chat/runtime/requestPrep.js'
 import { toFileBlocks } from '../src/services/chat/reply.js'
 import { toOpenAIParts } from '../src/services/api/adapters/openai-compatible.js'
 import { useSettings } from '../src/services/settings.js'
@@ -106,6 +107,50 @@ describe('PDF extraction & OpenAI-compatible (Qwen) PDF support', () => {
       () => readInlineData(blob, 'scan.pdf', undefined, { pdfAsText: true }),
       (error: unknown) =>
         error instanceof ApiError && error.localMessage?.key === 'uploadPdfNoExtractableText'
+    )
+  })
+
+  it('extracts PDF text for providers without native PDF support and blocks images locally on non-vision models', async () => {
+    assert.equal(shouldExtractPdfText('qwen', 'qwen4-max'), true)
+    assert.equal(shouldExtractPdfText('minimax', 'MiniMax-M4'), true)
+    assert.equal(shouldExtractPdfText('kimi', 'kimi-k3.1-pro'), true)
+    assert.equal(shouldExtractPdfText('glm', 'glm-5.3'), true)
+    assert.equal(shouldExtractPdfText('glm', 'glm-5.4'), false)
+
+    const ac = new AbortController()
+    const imgQuestion = {
+      id: 'u-img',
+      role: 'user' as const,
+      content: 'see image',
+      files: [
+        {
+          id: 'img-1',
+          serverId: null,
+          name: 'pic.png',
+          size: 128,
+          isImage: true,
+          mimeType: 'image/png',
+        },
+      ],
+      createdAt: 1,
+    }
+    await assert.rejects(
+      () =>
+        inlineUser(imgQuestion, new Map(), ac.signal, async () => undefined, 'glm-5.3', 'glm'),
+      (error: unknown) =>
+        error instanceof ApiError && error.localMessage?.key === 'uploadModelNoVision'
+    )
+    await assert.rejects(
+      () =>
+        prepareFiles(
+          's-ds',
+          { history: [], question: imgQuestion },
+          ac.signal,
+          'deepseek',
+          'deepseek-v4-pro'
+        ),
+      (error: unknown) =>
+        error instanceof ApiError && error.localMessage?.key === 'uploadModelNoVision'
     )
   })
 })

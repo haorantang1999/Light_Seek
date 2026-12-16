@@ -167,10 +167,17 @@ export const prepareFiles = async (
   sessionId: string,
   request: StreamRequest,
   signal: AbortSignal,
-  providerId: string
+  providerId: string,
+  model?: string
 ): Promise<StreamRequest> => {
   const epoch = runtimeState.historyEpoch
   request = refreshRequest(sessionId, request)
+  if (
+    request.question.files.some((file) => needsVision(file.name, false)) &&
+    !modelSupportsVision(model, providerId)
+  ) {
+    throw new ApiError('http', { key: 'uploadModelNoVision' })
+  }
   const apiKey = useSettings.getState().apiKeys[providerId] ?? ''
   const serverIds = new Map<string, string>()
   const aborted = new Promise<never>((_, reject) => {
@@ -247,7 +254,7 @@ export const prepareRequest = async (
   model?: string
 ): Promise<StreamRequest> => {
   if (getProvider(providerId).files) {
-    return prepareFiles(sessionId, request, signal, providerId)
+    return prepareFiles(sessionId, request, signal, providerId, model)
   }
   const cache: InlineCache = new Map()
   const load = inlineLoader(sessionId)

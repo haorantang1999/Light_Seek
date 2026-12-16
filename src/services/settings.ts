@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import {
   DEFAULT_PROVIDER_ID,
+  getModelSpec,
   getProvider,
   type Effort,
   type FetchedModel,
@@ -191,6 +192,7 @@ const initialFetchedModels = (): Record<string, FetchedModel[]> => {
             label?: unknown
             recommendedApi?: unknown
             thinking?: unknown
+            inputModalities?: unknown
           }
           if (typeof record.id !== 'string' || !record.id.trim()) {
             return []
@@ -208,6 +210,16 @@ const initialFetchedModels = (): Record<string, FetchedModel[]> => {
             record.thinking === 'none'
           ) {
             model.thinking = record.thinking
+          }
+          if (Array.isArray(record.inputModalities)) {
+            const allowed = new Set(['text', 'image', 'pdf', 'audio', 'video', 'file'])
+            const mods = record.inputModalities.filter(
+              (m): m is NonNullable<FetchedModel['inputModalities']>[number] =>
+                typeof m === 'string' && allowed.has(m)
+            )
+            if (mods.length > 0) {
+              model.inputModalities = mods
+            }
           }
           return [model]
         }
@@ -407,15 +419,16 @@ export const setSiderCollapsed = (siderCollapsed: boolean) => {
 }
 
 /**
- * 模型是否支持图片 / PDF 输入。缺省（未标注能力的预置模型与拉取到的模型）按支持处理，
- * 只有明确标注 vision: false 的模型会在发送前拦截图片与 PDF。
- * providerId 用于蜂群成员跨厂商时按该厂商的模型表判断。
+ * 模型是否支持图片 / 原生 PDF 输入。
+ * 统一读取 ModelSpec（融合预置标注与拉取元数据 inputModalities），不支持时在发送前本地拦截。
  */
 export const modelSupportsVision = (modelId?: string, providerId?: string): boolean => {
   const state = useSettings.getState()
-  const provider = getProvider(providerId ?? state.providerId)
+  const pid = providerId ?? state.providerId
+  const provider = getProvider(pid)
   const id = modelId ?? state.model ?? provider.defaultModel
-  return provider.models.find((item) => item.id === id)?.vision !== false
+  const fetched = state.fetchedModels[pid]?.find((item) => item.id === id)
+  return getModelSpec(pid, id, fetched).inputModalities.includes('image')
 }
 
 export const setSwarm = (swarm: boolean) => {

@@ -44,18 +44,46 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const readNumber = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined
 
+const normalizeModality = (raw: string): InputModality | null => {
+  const lower = raw.trim().toLowerCase()
+  if (lower === 'image' || lower.startsWith('image/')) {
+    return 'image'
+  }
+  if (lower === 'pdf' || lower === 'application/pdf') {
+    return 'pdf'
+  }
+  if (lower === 'audio' || lower.startsWith('audio/')) {
+    return 'audio'
+  }
+  if (lower === 'video' || lower.startsWith('video/')) {
+    return 'video'
+  }
+  if (lower === 'text' || lower.startsWith('text/')) {
+    return 'text'
+  }
+  if (lower === 'file') {
+    return 'file'
+  }
+  return null
+}
+
 const parseInputModalities = (record: Record<string, unknown>): InputModality[] => {
   const modalities = isRecord(record.modalities) ? record.modalities : null
   const input = Array.isArray(modalities?.input) ? modalities.input : null
   if (!input) {
     return ['text']
   }
-  const allowed: InputModality[] = ['text', 'image', 'pdf', 'audio', 'video', 'file']
-  const parsed = input.filter(
-    (item): item is InputModality =>
-      typeof item === 'string' && allowed.includes(item as InputModality)
-  )
-  return parsed.length > 0 ? parsed : ['text']
+  const seen = new Set<InputModality>()
+  for (const item of input) {
+    if (typeof item !== 'string') {
+      continue
+    }
+    const normalized = normalizeModality(item)
+    if (normalized) {
+      seen.add(normalized)
+    }
+  }
+  return seen.size > 0 ? [...seen] : ['text']
 }
 
 const isFreeOrExcludedGoModel = (id: string, record: Record<string, unknown>): boolean => {
@@ -153,8 +181,9 @@ export const parseOpenCodeModels = (
     const limit = isRecord(item.limit) ? item.limit : null
     const goMeta = isRecord(item.go) ? item.go : null
     const recommendedRaw = item.recommended_api ?? item.recommendedApi
+    const recommendedLower = typeof recommendedRaw === 'string' ? recommendedRaw.toLowerCase() : ''
     const recommendedApi: 'anthropic' | 'openai' =
-      typeof recommendedRaw === 'string' && recommendedRaw.toLowerCase().includes('openai')
+      recommendedLower.includes('openai') || recommendedLower.includes('chat')
         ? 'openai'
         : 'anthropic'
     const monthly = readNumber(goMeta?.monthly_usage ?? goMeta?.monthly_limit)
@@ -228,7 +257,7 @@ export const createOpenCodeGoAdapter = (
       label: saved?.label ?? modelId,
       context: 128000,
       output: provider.maxTokens,
-      inputModalities: ['text'],
+      inputModalities: saved?.inputModalities ?? ['text'],
       thinking: saved?.thinking ?? 'toggle',
       search: 'none',
       tools: false,

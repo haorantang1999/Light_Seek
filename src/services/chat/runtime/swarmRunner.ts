@@ -73,7 +73,13 @@ export const runSwarm = async (
     }
     const task = (async () => {
       if (provider.files) {
-        return prepareFiles(sessionId, { history: [], question }, controller.signal, providerId)
+        return prepareFiles(
+          sessionId,
+          { history: [], question },
+          controller.signal,
+          providerId,
+          model
+        )
       }
       return {
         question: await inlineUser(question, cache, controller.signal, load, model, providerId),
