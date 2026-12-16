@@ -19,6 +19,7 @@ import {
   readErrorResponse,
   readErrorText,
   sendRequest,
+  verifyEndpoint,
 } from './http.js'
 import type {
   Channel,
@@ -35,7 +36,7 @@ export const FILES_BETA = 'files-api-2025-04-14'
 
 export const anthropicBase = (apiOrigin: string): string => `${apiOrigin}/anthropic/v1`
 
-export const hasFileReference = (body: CreateMessageRequest): boolean =>
+const hasFileReference = (body: CreateMessageRequest): boolean =>
   body.messages.some(
     (message) =>
       typeof message.content !== 'string' &&
@@ -332,22 +333,12 @@ export const createAnthropicAdapter = (
     },
 
     async verify(ctx, signal) {
-      await sendRequest(
+      await verifyEndpoint(
         `${base}/messages`,
-        {
-          method: 'POST',
-          headers: {
-            ...buildHeaders(ctx, false),
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            model: ctx.modelId || provider.defaultModel,
-            max_tokens: 1,
-            messages: [{ role: 'user', content: 'hi' }],
-          }),
-          signal,
-        },
+        buildHeaders(ctx, false),
+        ctx.modelId || provider.defaultModel,
         channel,
+        signal,
         options.fetcher
       )
     },

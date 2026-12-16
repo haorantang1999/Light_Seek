@@ -12,7 +12,7 @@ export const swarmKeyOf = (sessionId: string | null): string => sessionId ?? 'ne
  */
 type LineupState = { sessionKey: string | null }
 
-export const useSwarmLineup = create<LineupState>(() => ({ sessionKey: null }))
+const useSwarmLineup = create<LineupState>(() => ({ sessionKey: null }))
 
 export const openSwarmLineup = (sessionKey: string) => useSwarmLineup.setState({ sessionKey })
 export const closeSwarmLineup = () => useSwarmLineup.setState({ sessionKey: null })
@@ -67,23 +67,14 @@ const EMPTY_RUN: SwarmRun = { status: 'idle', task: '', cards: [] }
  */
 type SwarmRunsState = { runs: Record<string, SwarmRun> }
 
-export const useSwarmRuns = create<SwarmRunsState>(() => ({ runs: {} }))
+const useSwarmRuns = create<SwarmRunsState>(() => ({ runs: {} }))
 
 /** 读取某个会话的蜂群运行状态；没有时返回同一个空对象，保持引用稳定 */
 export const useSwarmRun = (sessionKey: string): SwarmRun =>
   useSwarmRuns((state) => state.runs[sessionKey] ?? EMPTY_RUN)
 
-export const getSwarmRun = (sessionKey: string): SwarmRun =>
-  useSwarmRuns.getState().runs[sessionKey] ?? EMPTY_RUN
-
 export const setSwarmRun = (sessionKey: string, run: SwarmRun) =>
   useSwarmRuns.setState((state) => ({ runs: { ...state.runs, [sessionKey]: run } }))
-
-/** 只更新卡片的便捷入口 */
-export const setSwarmCards = (sessionKey: string, status: SwarmRunStatus, cards: SwarmCard[]) => {
-  const current = getSwarmRun(sessionKey)
-  setSwarmRun(sessionKey, { status, task: current.task, cards })
-}
 
 /** 关闭某个会话的卡片面板（只影响这个会话） */
 export const closeSwarmRun = (sessionKey: string) =>

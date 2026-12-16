@@ -6,7 +6,7 @@ import {
   type FetchedModel,
 } from '../config/providers.js'
 import type { SwarmMember } from './chat/swarm.js'
-import type { TtsVoice } from './api/speech.js'
+import type { TtsVoice } from '../types/common.js'
 import { normalizeLocation, type UserLocation } from './location.js'
 
 export type Locale = 'zh-CN' | 'en-US'

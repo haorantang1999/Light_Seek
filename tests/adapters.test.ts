@@ -1,6 +1,8 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { getProvider } from '../src/config/providers.js'
+import { getModelSpec, getProvider } from '../src/config/providers.js'
+import { useSettings } from '../src/services/settings.js'
+import '../src/services/api/client.js'
 import {
   buildAnthropicWireBody,
   buildOpenAIBody,
@@ -422,6 +424,36 @@ describe('Phase 1: OpenCode Go adapter, header isolation & model filtering', () 
     if (searchResult.content_block.type === 'web_search_tool_result') {
       assert.equal(searchResult.content_block.content.length, 1)
       assert.equal(searchResult.content_block.content[0].type, 'web_search_tool_result_error')
+    }
+  })
+
+  it('unifies ModelSpec from fetched metadata and resolves via client.ts facade savedModelResolver', () => {
+    const spec = getModelSpec('opencode-go', 'fetched-openai-m', {
+      id: 'fetched-openai-m',
+      label: 'Fetched OpenAI Model',
+      recommendedApi: 'openai',
+      thinking: 'forced',
+    })
+    assert.equal(spec.recommendedApi, 'openai')
+    assert.equal(spec.thinking, 'forced')
+    assert.equal(spec.label, 'Fetched OpenAI Model')
+    assert.equal(spec.inputModalities.includes('pdf'), false)
+
+    const prevFetched = useSettings.getState().fetchedModels
+    try {
+      useSettings.setState({
+        fetchedModels: {
+          ...prevFetched,
+          'opencode-go': [
+            { id: 'go-reloaded-openai', label: 'Reloaded Go', recommendedApi: 'openai' },
+          ],
+        },
+      })
+      const resolved = getAdapter('opencode-go').resolveModel!('go-reloaded-openai')
+      assert.equal(resolved.recommendedApi, 'openai')
+      assert.equal(resolved.label, 'Reloaded Go')
+    } finally {
+      useSettings.setState({ fetchedModels: prevFetched })
     }
   })
 })

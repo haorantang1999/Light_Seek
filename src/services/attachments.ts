@@ -141,22 +141,6 @@ export const readInlineData = async (
   return { kind, mediaType: 'application/pdf', data: await toBase64(blob) }
 }
 
-/** 读取一组附件的内联内容并挂到附件上（不写回会话），交给 toFileBlocks 转成内容块 */
-export const withInlineData = async <T extends { blob: Blob; name: string }>(
-  files: T[],
-  signal?: AbortSignal
-): Promise<(T & { serverId: null; inline: InlineData })[]> => {
-  const result: (T & { serverId: null; inline: InlineData })[] = []
-  for (const file of files) {
-    result.push({
-      ...file,
-      serverId: null,
-      inline: await readInlineData(file.blob, file.name, signal),
-    })
-  }
-  return result
-}
-
 /** 添加前校验：格式 → 大小 → 数量，任一不满足即整批不添加；inline 时按内联上限校验 */
 export const validateFiles = (
   files: File[],

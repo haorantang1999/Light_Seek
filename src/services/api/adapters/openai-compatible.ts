@@ -26,6 +26,7 @@ import {
   readBodyMessage,
   readErrorResponse,
   sendRequest,
+  verifyEndpoint,
 } from './http.js'
 import type {
   Channel,
@@ -47,8 +48,8 @@ export type OpenAIMessage = {
 }
 
 /**
- * 用户内容块转 OpenAI 部件：内联图片转 data URL；
- * file_id 引用与 PDF 在该通道没有对应表示，直接丢弃。
+ * 用户内容块转 OpenAI 部件：内联图片转 data URL，纯文本（含客户端提取后的 PDF 正文）转 text 部件；
+ * 原生 file_id 引用与未提取的 base64 document 块在该通道没有对应表示，忽略处理。
  */
 export const toOpenAIParts = (
   content: string | (FileBlockParam | TextBlockParam)[]
@@ -393,22 +394,12 @@ export const createOpenAICompatibleAdapter = (
     },
 
     async verify(ctx, signal) {
-      await sendRequest(
+      await verifyEndpoint(
         `${openai.base}/chat/completions`,
-        {
-          method: 'POST',
-          headers: {
-            ...buildHeaders(ctx),
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            model: ctx.modelId || provider.defaultModel,
-            max_tokens: 1,
-            messages: [{ role: 'user', content: 'hi' }],
-          }),
-          signal,
-        },
+        buildHeaders(ctx),
+        ctx.modelId || provider.defaultModel,
         channel,
+        signal,
         options.fetcher
       )
     },

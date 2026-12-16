@@ -13,7 +13,7 @@ const createRandomId = (): string => {
 }
 
 /** 按用途生成隔离的会话标识（仅在 requiresSession 的 adapter 上发送） */
-export const createEphemeralSessionId = (prefix: string): string => `${prefix}:${createRandomId()}`
+const createEphemeralSessionId = (prefix: string): string => `${prefix}:${createRandomId()}`
 
 export const createAdapterForProvider = (
   provider: ProviderConfig,

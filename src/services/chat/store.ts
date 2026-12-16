@@ -879,20 +879,12 @@ const inlineLoader =
   async (id: string): Promise<Blob | undefined> =>
     (await db.loadFile(id)) ?? pendingFiles.get(sessionId)?.find((file) => file.id === id)?.blob
 
-/** OpenAI 兼容通道（如 Qwen）无原生 PDF document 块，需客户端提取正文后作为文本块发送 */
+/** OpenAI 兼容通道（如 Qwen）或不支持原生 PDF 的模型，需客户端提取正文后作为文本块发送 */
 const shouldExtractPdfText = (providerId?: string, model?: string): boolean => {
-  const id = providerId ?? useSettings.getState().providerId
-  const provider = getProvider(id)
-  if (provider.openai) {
-    return true
-  }
-  const fetched = model
-    ? useSettings.getState().fetchedModels[id]?.find((item) => item.id === model)
-    : undefined
-  if (fetched?.recommendedApi === 'openai') {
-    return true
-  }
-  const spec = getModelSpec(id, model)
+  const { providerId: currentProviderId, fetchedModels } = useSettings.getState()
+  const id = providerId ?? currentProviderId
+  const fetched = model ? fetchedModels[id]?.find((item) => item.id === model) : undefined
+  const spec = getModelSpec(id, model, fetched)
   return spec.recommendedApi === 'openai' || !spec.inputModalities.includes('pdf')
 }
 

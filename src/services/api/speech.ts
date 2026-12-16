@@ -1,4 +1,7 @@
+import type { TtsVoice } from '../../types/common.js'
 import { ApiError, API_ORIGIN, request } from './client.js'
+
+export type { TtsVoice }
 
 /**
  * 语音接口：
@@ -7,8 +10,6 @@ import { ApiError, API_ORIGIN, request } from './client.js'
  * 鉴权都用 Authorization: Bearer。
  */
 const TOOLS_BASE_URL = `${API_ORIGIN}/v1/tools`
-
-export type TtsVoice = 'stella' | 'tide'
 
 /** TTS 输出的裸 PCM 参数：24kHz、单声道、16-bit 小端 */
 export const TTS_SAMPLE_RATE = 24000

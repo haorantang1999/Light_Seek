@@ -16,6 +16,7 @@ import {
   DEFAULT_USER_AGENT,
   extractModelList,
   sendRequest,
+  verifyEndpoint,
 } from './http.js'
 import {
   buildOpenAIBody,
@@ -275,24 +276,7 @@ export const createOpenCodeGoAdapter = (
       const modelId = ctx.modelId || provider.defaultModel
       const route = resolveModel(modelId).recommendedApi ?? 'anthropic'
       const url = route === 'openai' ? openaiCompletionsUrl : anthropicMessagesUrl
-      await sendRequest(
-        url,
-        {
-          method: 'POST',
-          headers: {
-            ...buildHeaders(ctx, route),
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            model: modelId,
-            max_tokens: 1,
-            messages: [{ role: 'user', content: 'hi' }],
-          }),
-          signal,
-        },
-        'rust',
-        options.fetcher
-      )
+      await verifyEndpoint(url, buildHeaders(ctx, route), modelId, 'rust', signal, options.fetcher)
     },
 
     async *stream(

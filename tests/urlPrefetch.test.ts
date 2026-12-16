@@ -112,4 +112,24 @@ describe('urlPrefetch: HTML extraction & GitHub/generic prefetch', () => {
     const ctx = await prefetchUrlsContext('看看 https://example.com/broken', undefined, failingFetch)
     assert.equal(ctx, '')
   })
+
+  it('respects external AbortSignal and truncates oversized content safely', async () => {
+    const ac = new AbortController()
+    ac.abort()
+    let called = false
+    const spyFetch: typeof fetch = async () => {
+      called = true
+      return new Response('ok', { status: 200, headers: { 'Content-Type': 'text/plain' } })
+    }
+    const abortedCtx = await prefetchUrlsContext('https://example.com/a', ac.signal, spyFetch)
+    assert.equal(abortedCtx, '')
+    assert.equal(called, false)
+
+    const hugeBody = 'A'.repeat(25000)
+    const hugeFetch: typeof fetch = async () =>
+      new Response(hugeBody, { status: 200, headers: { 'Content-Type': 'text/plain' } })
+    const truncatedCtx = await prefetchUrlsContext('https://example.com/huge', undefined, hugeFetch)
+    assert.match(truncatedCtx, /内容已截断/)
+    assert.ok(truncatedCtx.length < 19000)
+  })
 })

@@ -2,7 +2,13 @@ import { fetch as tauriFetch } from '@tauri-apps/plugin-http'
 import { translate, type TranslationMessage } from '../../../i18n/index.js'
 import type { AuthScheme, Channel, HttpFetcher } from './types.js'
 
-export const APP_VERSION = '0.1.6'
+const readMetaVersion = (): string | null =>
+  typeof document !== 'undefined'
+    ? (document.querySelector('meta[name="application-version"]')?.getAttribute('content')?.trim() ??
+      null)
+    : null
+
+export const APP_VERSION = readMetaVersion() || '0.1.6'
 export const DEFAULT_USER_AGENT = `LightSeek/${APP_VERSION}`
 
 /**
@@ -15,10 +21,10 @@ export const rustFetch: HttpFetcher =
     : globalThis.fetch.bind(globalThis)
 
 /** 浏览器直连；声明了 browser 通道的厂商放行跨域，不必经过 Rust 侧 */
-export const webFetch: HttpFetcher = globalThis.fetch.bind(globalThis)
+const webFetch: HttpFetcher = globalThis.fetch.bind(globalThis)
 
 /** 按通道选择 fetcher */
-export const selectFetcher = (channel: Channel, customFetcher?: HttpFetcher): HttpFetcher =>
+const selectFetcher = (channel: Channel, customFetcher?: HttpFetcher): HttpFetcher =>
   customFetcher ?? (channel === 'browser' ? webFetch : rustFetch)
 
 export type ApiErrorKind =
@@ -117,7 +123,7 @@ const stripHtml = (text: string): string =>
     .replace(/\s+/g, ' ')
     .trim()
 
-export const clipErrorText = (text: string): string =>
+const clipErrorText = (text: string): string =>
   text.length > MAX_ERROR_TEXT ? `${text.slice(0, MAX_ERROR_TEXT)}…` : text
 
 /** 把任意错误响应体（JSON / 纯文本 / HTML 错误页）转成可读文案 */
@@ -218,6 +224,35 @@ export const sendRequest = async (
     throw await readErrorResponse(response)
   }
   return response
+}
+
+/** 公共 API Key 校验请求（Anthropic / OpenAI 兼容 / OpenCode Go 共用） */
+export const verifyEndpoint = async (
+  url: string,
+  headers: Record<string, string>,
+  model: string,
+  channel: Channel,
+  signal?: AbortSignal,
+  customFetcher?: HttpFetcher
+): Promise<void> => {
+  await sendRequest(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 1,
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+      signal,
+    },
+    channel,
+    customFetcher
+  )
 }
 
 /** 从各种形态的模型列表响应里取出原始模型条目 */

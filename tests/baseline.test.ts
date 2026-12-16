@@ -180,4 +180,74 @@ describe('Phase 0 baseline: parseEvent & reply', () => {
     const reqMessages = toRequestMessages([], question)
     assert.deepEqual(reqMessages, [{ role: 'user', content: 'hi' }])
   })
+
+  it('applies mixed thinking, search, citation, and pause_turn events accurately', () => {
+    const baseReply: AssistantMessage = {
+      id: 'a2',
+      role: 'assistant',
+      createdAt: 1,
+      parentId: 'u1',
+      selectedChildId: null,
+      status: 'streaming',
+      blocks: [],
+      model: 'MiniMax-M4',
+      thinking: true,
+      search: true,
+    }
+    const idx = new Map<number, number>()
+    let reply = applyEvent(
+      baseReply,
+      { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } },
+      100,
+      idx
+    )
+    reply = applyEvent(
+      reply,
+      { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'plan' } },
+      110,
+      idx
+    )
+    reply = applyEvent(reply, { type: 'content_block_stop', index: 0 }, 200, idx)
+    reply = applyEvent(
+      reply,
+      { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
+      210,
+      idx
+    )
+    reply = applyEvent(
+      reply,
+      { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'answer' } },
+      220,
+      idx
+    )
+    reply = applyEvent(
+      reply,
+      {
+        type: 'content_block_delta',
+        index: 1,
+        delta: {
+          type: 'citations_delta',
+          citation: {
+            type: 'web_search_result_location',
+            url: 'https://example.com',
+            title: 'Ex',
+            cited_text: 'answer',
+            encrypted_index: '',
+          },
+        },
+      },
+      230,
+      idx
+    )
+    reply = applyEvent(
+      reply,
+      { type: 'message_delta', delta: { stop_reason: 'pause_turn', stop_sequence: null } },
+      240,
+      idx
+    )
+    assert.equal(reply.blocks.length, 2)
+    assert.equal(reply.blocks[0].type === 'thinking' ? reply.blocks[0].endedAt : undefined, 200)
+    assert.equal(reply.blocks[1].type === 'text' ? reply.blocks[1].citations?.length : 0, 1)
+    assert.equal(reply.stopReason, 'pause_turn')
+  })
 })

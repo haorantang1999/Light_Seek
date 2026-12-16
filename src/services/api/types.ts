@@ -4,7 +4,7 @@
  * 声明 deepseek_web_search / deepseek_read_url 或设置 safety_check.level 为 high 时进入扩展模式。
  */
 
-import type { Effort } from '../../config/providers.js'
+import type { Effort } from '../../types/common.js'
 
 /** 模型 id 由提供方决定，取值见 src/config/providers.ts */
 export type ChatModel = string

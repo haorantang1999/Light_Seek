@@ -1,53 +1,20 @@
 import type {
+  AuthScheme,
+  Channel,
+  Effort,
+  InputModality,
+  ModelSpec,
+  SearchMode,
+  ThinkingMode,
+} from '../../../types/common.js'
+import type {
   CreateMessageRequest,
   FileBlockParam,
   MessageStreamEvent,
   TextBlockParam,
 } from '../types.js'
 
-/** 统一的思考强度档位；各厂商实际取值见各自适配器映射 */
-export type Effort = 'low' | 'medium' | 'high' | 'max'
-
-/** 模型级思考模式：可开关 / 强制思考 / 当前通道不支持 */
-export type ThinkingMode = 'toggle' | 'forced' | 'none'
-
-/** 模型级内置联网搜索实现 */
-export type SearchMode = 'deepseek' | 'qwen' | 'anthropic' | 'native' | 'none'
-
-/** HTTP 通道：Rust 侧（tauri-plugin-http）或浏览器直连 */
-export type Channel = 'rust' | 'browser'
-
-/** 认证头策略 */
-export type AuthScheme = 'x-api-key' | 'bearer' | 'both'
-
-/** 输入模态，用于附件前置拦截与能力提示 */
-export type InputModality = 'text' | 'image' | 'pdf' | 'audio' | 'video' | 'file'
-
-/** 模型能力的单一来源 */
-export type ModelSpec = {
-  id: string
-  label: string
-  context: number
-  output: number
-  inputModalities: InputModality[]
-  thinking: ThinkingMode
-  effortSupport?: Effort[]
-  search: SearchMode
-  tools: boolean
-  /** 多协议厂商（如 OpenCode Go）按模型推荐的协议路由 */
-  recommendedApi?: 'anthropic' | 'openai'
-  price?: {
-    input: number
-    output: number
-    cacheRead?: number
-    currency: 'USD' | 'CNY'
-  }
-  quota?: {
-    monthly?: number
-    unit?: 'USD' | 'tokens' | 'percent'
-  }
-  source: 'preset' | 'fetched'
-}
+export type { AuthScheme, Channel, Effort, InputModality, ModelSpec, SearchMode, ThinkingMode }
 
 export type RequestPurpose =
   | 'chat'

@@ -12,7 +12,7 @@ import type {
   ModelSpec,
   SearchMode,
   ThinkingMode,
-} from '../services/api/adapters/types.js'
+} from '../types/common.js'
 
 export type { Effort, ModelSpec, ThinkingMode }
 
@@ -355,30 +355,36 @@ export const modelSupportsSearch = (providerId: string, modelId?: string): boole
   }
 }
 
-/** 将预置 ModelConfig 转为统一的 ModelSpec */
-export const getModelSpec = (providerId: string, modelId?: string): ModelSpec => {
+/** 将预置 ModelConfig 与可选的拉取元数据合并为统一的 ModelSpec（能力单一真源） */
+export const getModelSpec = (
+  providerId: string,
+  modelId?: string,
+  fetched?: FetchedModel
+): ModelSpec => {
   const provider = getProvider(providerId)
   const id = modelId ?? provider.defaultModel
   const preset = provider.models.find((item) => item.id === id)
+  const recommendedApi =
+    preset?.recommendedApi ?? fetched?.recommendedApi ?? (provider.openai ? 'openai' : 'anthropic')
   const searchMode: SearchMode = modelSupportsSearch(provider.id, id)
     ? (provider.search ?? 'none')
     : 'none'
   const inputModalities: ModelSpec['inputModalities'] =
     preset?.vision === false
       ? ['text']
-      : provider.openai
+      : recommendedApi === 'openai'
         ? ['text', 'image']
         : ['text', 'image', 'pdf']
   return {
     id,
-    label: preset?.label ?? id,
+    label: preset?.label ?? fetched?.label ?? id,
     context: preset?.context ?? 128000,
     output: preset?.output ?? provider.maxTokens,
     inputModalities,
-    thinking: modelThinkingMode(provider.id, id),
+    thinking: preset ? modelThinkingMode(provider.id, id) : (fetched?.thinking ?? modelThinkingMode(provider.id, id)),
     search: searchMode,
     tools: provider.deepseekExtensions ? modelSupportsServerTools(provider.id, id) : false,
-    recommendedApi: preset?.recommendedApi ?? (provider.openai ? 'openai' : 'anthropic'),
+    recommendedApi,
     source: preset ? 'preset' : 'fetched',
   }
 }
