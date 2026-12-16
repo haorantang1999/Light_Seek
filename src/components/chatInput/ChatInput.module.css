@@ -237,7 +237,7 @@
 
 .functionRow {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 8px;
   margin-top: 4px;
   padding: 12px;
@@ -246,9 +246,14 @@
 .toggles {
   display: flex;
   flex: 1;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
   min-width: 0;
+}
+
+.measuringToggles {
+  flex-wrap: nowrap;
 }
 
 .collapsedToggles .toggleLabel {

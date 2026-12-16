@@ -116,14 +116,20 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
 
     const updateLabels = () => {
       toggles.classList.remove(styles.collapsedToggles)
-      toggles.classList.toggle(styles.collapsedToggles, toggles.scrollWidth > toggles.clientWidth)
+      toggles.classList.add(styles.measuringToggles)
+      const overflow = toggles.scrollWidth > toggles.clientWidth
+      toggles.classList.remove(styles.measuringToggles)
+      toggles.classList.toggle(styles.collapsedToggles, overflow)
     }
 
     updateLabels()
     const observer = new ResizeObserver(updateLabels)
     observer.observe(toggles)
+    for (const child of toggles.children) {
+      observer.observe(child)
+    }
     return () => observer.disconnect()
-  }, [t])
+  }, [t, providerId, activeModel, thinkingMode, searchAvailable, effort])
 
   const acceptFiles = (files: File[]) => {
     if (files.length === 0 || useChatStore.getState().importingHistory) {
