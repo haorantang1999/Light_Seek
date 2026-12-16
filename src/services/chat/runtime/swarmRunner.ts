@@ -36,7 +36,7 @@ import {
   updateReply,
   useChatStore,
 } from './state.js'
-import { applyStreamTitle } from './titleService.js'
+import { applyStreamTitle, triggerFallbackTitle } from './titleService.js'
 
 const { setState: set } = useChatStore
 
@@ -66,7 +66,8 @@ export const runSwarm = async (
   const prepareFor = (providerId: string, model: string) => {
     const provider = getProvider(providerId)
     const pdfAsText = !provider.files && shouldExtractPdfText(providerId, model)
-    const cacheKey = `${providerId}:${pdfAsText ? 'pdf-text' : 'raw'}`
+    // 附件准备结果（尤其视觉能力校验）与具体模型相关，不能只按厂商共享
+    const cacheKey = `${providerId}:${model}:${pdfAsText ? 'pdf-text' : 'raw'}`
     const cached = preparedByProvider.get(cacheKey)
     if (cached) {
       return cached
@@ -124,6 +125,7 @@ export const runSwarm = async (
     return sharedUrlContextPromise
   }
 
+  let finalReply = reply
   try {
     const answers = await Promise.all(
       roster.members.map(async (member, index) => {
@@ -190,7 +192,6 @@ export const runSwarm = async (
       })
     )
 
-    let finalReply = reply
     if (controller.signal.aborted) {
       runStatus = 'stopped'
       finalReply = settleReply(reply, 'stopped', Date.now())
@@ -262,6 +263,11 @@ export const runSwarm = async (
           })
     )
   } finally {
+    const needsFallbackTitle =
+      finalReply.status === 'done' &&
+      runtimeState.titleRequests.has(controller) &&
+      !controller.signal.aborted &&
+      !useChatStore.getState().importingHistory
     cancelAnimationFrame(frame)
     runtimeState.titleRequests.delete(controller)
     set((state) => ({
@@ -270,5 +276,18 @@ export const runSwarm = async (
       ),
     }))
     persist(sessionId)
+    if (needsFallbackTitle) {
+      triggerFallbackTitle(
+        {
+          sessionId,
+          providerId: roster.managerProvider,
+          model: roster.managerModel,
+          apiKey: apiKeys[roster.managerProvider] ?? '',
+          questionText: question.content,
+          answerText: getReplyText(finalReply),
+        },
+        persist
+      )
+    }
   }
 }

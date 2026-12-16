@@ -78,6 +78,7 @@ const SettingsContent = ({
   useEffect(() => {
     apiKeyEditor.setEditing(false)
     apiKeyEditor.form.setValue('')
+    apiKeyEditor.form.clearError()
     // apiKeyEditor 每次渲染都是新对象，只需在 providerId 变化时重置
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [providerId])

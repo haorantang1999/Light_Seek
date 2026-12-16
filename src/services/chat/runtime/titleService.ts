@@ -4,13 +4,30 @@ import { runtimeState, updateSession, useChatStore } from './state.js'
 const TITLE_SYSTEM =
   '根据用户的提问生成一个简短的对话标题。要求：使用与提问相同的语言，不超过 15 个字（英文不超过 6 个词），不要加引号、书名号或标点符号，只输出标题本身。'
 
-/** 清洗模型生成的标题：去掉首尾引号/书名号/标点、折叠空白并限长 */
+/** 标题首尾的引号 / 书名号 / 标点与空白；清洗后再次应用也不会改变结果 */
+const TITLE_EDGE = /^["'「『《【\s]+|["'」』》】。.!?？\s]+$/g
+
+const cleanTitleEdges = (value: string): string =>
+  value.replace(TITLE_EDGE, '').replace(/\s+/g, ' ').trim()
+
+/** 按 UTF-16 长度限长，但不拆开代理对（emoji 等） */
+const truncateTitle = (value: string, limit: number): string => {
+  let out = ''
+  for (const char of value) {
+    if (out.length + char.length > limit) {
+      break
+    }
+    out += char
+  }
+  return out
+}
+
+/**
+ * 清洗模型生成的标题：去掉首尾引号/书名号/标点、折叠空白并限长。
+ * 先限长再清一次边界，保证结果幂等且不会截断代理对。
+ */
 export const cleanGeneratedTitle = (raw: string): string =>
-  raw
-    .replace(/^["'「『《【\s]+|["'」』》】。.!?？\s]+$/g, '')
-    .replace(/\s+/g, ' ')
-    .slice(0, 40)
-    .trim()
+  cleanTitleEdges(truncateTitle(cleanTitleEdges(raw), 40))
 
 /** 应用服务端随流返回的自动标题（不覆盖已有标题） */
 export const applyStreamTitle = (

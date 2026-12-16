@@ -10,6 +10,84 @@ const MAX_RAW_BYTES = 512 * 1024
 const URL_PATTERN = /https?:\/\/[^\s<>"'`\u3000-\u303f\uff00-\uffef]+/gi
 const TRAILING_PUNCT = /[.,;:!?)\]}>'"`]+$/
 
+const parseIpv4 = (host: string): number[] | null => {
+  const parts = host.split('.')
+  if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part))) {
+    return null
+  }
+  const octets = parts.map(Number)
+  return octets.every((part) => part <= 255) ? octets : null
+}
+
+/** 环回、私网、链路本地、CGNAT、保留与广播等不可从公网直连的 IPv4 段 */
+const isBlockedIpv4 = ([a, b]: number[]): boolean =>
+  a === 0 ||
+  a === 10 ||
+  a === 127 ||
+  (a === 100 && b >= 64 && b <= 127) ||
+  (a === 169 && b === 254) ||
+  (a === 172 && b >= 16 && b <= 31) ||
+  (a === 192 && b === 168) ||
+  (a === 192 && b === 0) ||
+  (a === 198 && (b === 18 || b === 19)) ||
+  a >= 224
+
+/** 把 IPv6 文本（可含 :: 与末尾点分 IPv4）展开成 8 个 16 位分组；非法返回 null */
+const parseIpv6 = (host: string): number[] | null => {
+  let text = host
+  const lastColon = text.lastIndexOf(':')
+  const tail = text.slice(lastColon + 1)
+  if (tail.includes('.')) {
+    const ipv4 = parseIpv4(tail)
+    if (!ipv4) {
+      return null
+    }
+    const high = ((ipv4[0] << 8) | ipv4[1]).toString(16)
+    const low = ((ipv4[2] << 8) | ipv4[3]).toString(16)
+    text = `${text.slice(0, lastColon + 1)}${high}:${low}`
+  }
+  const halves = text.split('::')
+  if (halves.length > 2) {
+    return null
+  }
+  const left = halves[0] ? halves[0].split(':') : []
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : []
+  const missing = 8 - left.length - right.length
+  if (missing < 0 || (halves.length === 1 && missing !== 0)) {
+    return null
+  }
+  const groups = [...left, ...Array<string>(halves.length === 2 ? missing : 0).fill('0'), ...right]
+  if (groups.length !== 8) {
+    return null
+  }
+  const parsed = groups.map((group) =>
+    /^[0-9a-f]{1,4}$/.test(group) ? parseInt(group, 16) : NaN
+  )
+  return parsed.every(Number.isFinite) ? parsed : null
+}
+
+const isBlockedIpv6 = (groups: number[]): boolean => {
+  const [first, second, third, fourth, fifth, sixth, seventh, eighth] = groups
+  const allZeroPrefix = [first, second, third, fourth, fifth].every((part) => part === 0)
+  // ::（未指定）与 ::1（环回）
+  if (allZeroPrefix && sixth === 0 && seventh === 0 && eighth <= 1) {
+    return true
+  }
+  // ::ffff:a.b.c.d（IPv4 映射）按内嵌 IPv4 判定
+  if (allZeroPrefix && sixth === 0xffff) {
+    const embedded = [seventh >> 8, seventh & 0xff, eighth >> 8, eighth & 0xff]
+    return isBlockedIpv4(embedded)
+  }
+  // 唯一本地 fc00::/7、链路本地 fe80::/10、站点本地 fec0::/10、组播 ff00::/8
+  if ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80) {
+    return true
+  }
+  if ((first & 0xffc0) === 0xfec0 || (first & 0xff00) === 0xff00) {
+    return true
+  }
+  return false
+}
+
 /** 判断是否为允许抓取的公网 HTTP(S) URL，拦截内网/环回地址防 SSRF */
 export const isSafePublicUrl = (raw: string): boolean => {
   let parsed: URL
@@ -24,18 +102,25 @@ export const isSafePublicUrl = (raw: string): boolean => {
   if (parsed.username || parsed.password) {
     return false
   }
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
-  if (!host || host === 'localhost' || host === '::1' || host.endsWith('.local')) {
+  const rawHost = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  // 末尾带点（如 localhost.）在 DNS 中与不带点等价
+  const host = rawHost.replace(/\.+$/, '')
+  if (!host) {
     return false
   }
-  if (
-    /^127\./.test(host) ||
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^169\.254\./.test(host) ||
-    /^0\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
-  ) {
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) {
+    return false
+  }
+  if (host.includes(':')) {
+    const groups = parseIpv6(host)
+    return groups !== null && !isBlockedIpv6(groups)
+  }
+  const ipv4 = parseIpv4(host)
+  if (ipv4) {
+    return !isBlockedIpv4(ipv4)
+  }
+  // 纯数字或点分省略写法（如 127.1）不是合法域名结尾，按不安全处理
+  if (/^[\d.]+$/.test(host)) {
     return false
   }
   return true

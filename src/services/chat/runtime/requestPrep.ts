@@ -44,6 +44,28 @@ export const shouldExtractPdfText = (providerId?: string, model?: string): boole
 }
 
 /**
+ * 附件在当前厂商 / 模型下是否走需要视觉能力的路径：
+ * 图片与原生 PDF 需要；会由客户端抽取正文的 PDF（pdfAsText）不需要。
+ */
+export const fileNeedsVision = (
+  providerId: string,
+  model: string | undefined,
+  fileName: string
+): boolean => {
+  const provider = getProvider(providerId)
+  const pdfAsText = !provider.files && shouldExtractPdfText(providerId, model)
+  return needsVision(fileName, pdfAsText)
+}
+
+/** 单条附件能否交给当前厂商 / 模型；界面添加与发送前校验共用这一判定 */
+export const fileAllowedForModel = (
+  providerId: string,
+  model: string | undefined,
+  fileName: string
+): boolean =>
+  !fileNeedsVision(providerId, model, fileName) || modelSupportsVision(model, providerId)
+
+/**
  * 不支持 Files API 的厂商：把一条提问的附件换成内联内容，不写回会话。
  * 本地没有原件的附件（导入的历史附件）保持为空，不进入请求。
  */
@@ -55,11 +77,9 @@ export const inlineUser = async (
   model?: string,
   providerId?: string
 ): Promise<UserMessage> => {
-  const pdfAsText = shouldExtractPdfText(providerId, model)
-  if (
-    message.files.some((file) => needsVision(file.name, pdfAsText)) &&
-    !modelSupportsVision(model, providerId)
-  ) {
+  const pid = providerId ?? useSettings.getState().providerId
+  const pdfAsText = shouldExtractPdfText(pid, model)
+  if (message.files.some((file) => !fileAllowedForModel(pid, model, file.name))) {
     throw new ApiError('http', { key: 'uploadModelNoVision' })
   }
   const files: FileAttachment[] = []
@@ -172,10 +192,7 @@ export const prepareFiles = async (
 ): Promise<StreamRequest> => {
   const epoch = runtimeState.historyEpoch
   request = refreshRequest(sessionId, request)
-  if (
-    request.question.files.some((file) => needsVision(file.name, false)) &&
-    !modelSupportsVision(model, providerId)
-  ) {
+  if (request.question.files.some((file) => !fileAllowedForModel(providerId, model, file.name))) {
     throw new ApiError('http', { key: 'uploadModelNoVision' })
   }
   const apiKey = useSettings.getState().apiKeys[providerId] ?? ''

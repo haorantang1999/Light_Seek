@@ -74,7 +74,7 @@ export const SwarmRosterModal = ({ sessionId }: { sessionId: string | null }) =>
             { providerId, model: currentModel },
           ]
     )
-    const nextProvider = savedManagerProvider ?? providerId
+    const nextProvider = getProvider(savedManagerProvider ?? providerId).id
     setManagerProvider(nextProvider)
     const usable =
       savedManager !== null &&

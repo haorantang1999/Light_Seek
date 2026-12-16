@@ -1,0 +1,7 @@
+Attachment admission policy mutation report (verify/attachment-policy.check.mjs)
+planted 5, killed 5, survived 0
+killed requestPrep-and-instead-of-or
+killed requestPrep-drop-vision-requirement
+killed requestPrep-files-provider-pdf-as-text
+killed settings-vision-checks-text-modality
+killed providers-v4-pro-vision-enabled

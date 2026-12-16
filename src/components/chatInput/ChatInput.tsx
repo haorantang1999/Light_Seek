@@ -19,7 +19,6 @@ import {
 } from '../base/icons.js'
 import {
   modelOptions,
-  modelSupportsVision,
   setEffort,
   setModel,
   setProviderId,
@@ -28,7 +27,7 @@ import {
   setThinking,
   useSettings,
 } from '../../services/settings.js'
-import { shouldExtractPdfText } from '../../services/chat/runtime/requestPrep.js'
+import { fileAllowedForModel } from '../../services/chat/runtime/requestPrep.js'
 import {
   PROVIDERS,
   getProvider,
@@ -56,7 +55,7 @@ import { Tooltip } from '../base/Tooltip.js'
 import { ensureApiKey } from '../settings/settingsDialogState.js'
 import { DragMask, useFileDrop } from './DragMask.js'
 import { showToast } from '../base/toastState.js'
-import { ACCEPT, needsVision, useUploads, validateFiles } from '../../services/attachments.js'
+import { ACCEPT, useUploads, validateFiles } from '../../services/attachments.js'
 import { DraftAttachments } from './DraftAttachments.js'
 import { useVoiceInput } from './useVoiceInput.js'
 import { VoiceButton } from './VoiceButton.js'
@@ -131,8 +130,9 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
       return
     }
     // 图片与原生 PDF 需要模型支持视觉；走客户端文本提取的 PDF 不受视觉能力限制
-    const pdfAsText = !getProvider(useSettings.getState().providerId).files && shouldExtractPdfText()
-    if (files.some((file) => needsVision(file.name, pdfAsText)) && !modelSupportsVision()) {
+    const { providerId: currentProviderId, model: selectedModel } = useSettings.getState()
+    const currentModelId = selectedModel ?? getProvider(currentProviderId).defaultModel
+    if (files.some((file) => !fileAllowedForModel(currentProviderId, currentModelId, file.name))) {
       showToast({ key: 'uploadModelNoVision', type: 'error' })
       return
     }

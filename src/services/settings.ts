@@ -426,7 +426,8 @@ export const modelSupportsVision = (modelId?: string, providerId?: string): bool
   const state = useSettings.getState()
   const pid = providerId ?? state.providerId
   const provider = getProvider(pid)
-  const id = modelId ?? state.model ?? provider.defaultModel
+  const id =
+    modelId ?? (pid === state.providerId ? state.model : null) ?? provider.defaultModel
   const fetched = state.fetchedModels[pid]?.find((item) => item.id === id)
   return getModelSpec(pid, id, fetched).inputModalities.includes('image')
 }

@@ -174,7 +174,6 @@ export const streamReply = async (
   } finally {
     const needsFallbackTitle =
       reply.status === 'done' &&
-      !getProvider(providerId).deepseekExtensions &&
       runtimeState.titleRequests.has(controller) &&
       !controller.signal.aborted &&
       !get().importingHistory

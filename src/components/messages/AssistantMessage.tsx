@@ -109,7 +109,7 @@ export const AssistantMessage = memo(function AssistantMessage({
                 <button
                   type="button"
                   className={styles.noticeAction}
-                  onClick={() => openSettings('data')}
+                  onClick={() => openSettings('general')}
                 >
                   {t('changeApiKey')}
                 </button>

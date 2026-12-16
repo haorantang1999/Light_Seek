@@ -27,6 +27,8 @@ export const useApiKeyForm = (onSaved?: () => void) => {
                     : String(cause),
             })
 
+  const clearError = () => setFailure(null)
+
   const submit = async () => {
     const apiKey = value.trim()
     if (!apiKey || verifying) {
@@ -46,5 +48,5 @@ export const useApiKeyForm = (onSaved?: () => void) => {
     }
   }
 
-  return { value, setValue, verifying, error, submit }
+  return { value, setValue, verifying, error, submit, clearError }
 }
