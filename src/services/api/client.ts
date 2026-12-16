@@ -19,6 +19,7 @@ import {
   type HttpFetcher,
   type RequestPurpose,
 } from './adapters/index.js'
+import { legacyEventToChatEvent, type ChatEvent } from './events.js'
 import type {
   CreateMessageRequest,
   FileBlockParam,
@@ -28,7 +29,7 @@ import type {
   TextBlockParam,
 } from './types.js'
 
-export { ApiError, type ApiErrorKind }
+export { ApiError, type ApiErrorKind, type ChatEvent }
 
 setSavedModelResolver((providerId, modelId) =>
   useSettings.getState().fetchedModels[providerId]?.find((item) => item.id === modelId)
@@ -216,4 +217,20 @@ export async function* streamMessage(
     purpose: options?.purpose ?? 'chat',
   })
   yield* adapter.stream(ctx, body, signal)
+}
+
+/**
+ * 中性内部事件流入口（Phase 2）：产出协议无关的 ChatEvent，
+ * 供 store.ts / reply.ts 消费，不再暴露 Anthropic 原始事件形状。
+ */
+export async function* streamChatEvents(
+  apiKey: string,
+  body: CreateMessageRequest,
+  signal: AbortSignal,
+  providerId?: string,
+  options?: { sessionId?: string; purpose?: RequestPurpose }
+): AsyncGenerator<ChatEvent> {
+  for await (const legacy of streamMessage(apiKey, body, signal, providerId, options)) {
+    yield legacyEventToChatEvent(legacy)
+  }
 }

@@ -1,9 +1,9 @@
+import { legacyEventToChatEvent, type ChatEvent } from '../api/events.js'
 import type {
   AssistantBlockParam,
   FileBlockParam,
   MessageParam,
   MessageStreamEvent,
-  OutputBlockStart,
   TextBlockParam,
 } from '../api/types.js'
 import type {
@@ -44,24 +44,14 @@ export const toFileBlocks = (files: FileAttachment[]): (FileBlockParam | TextBlo
     return [block]
   })
 
-const toReplyBlock = (block: OutputBlockStart, now: number): ReplyBlock | null => {
-  switch (block.type) {
-    case 'text':
-      return { type: 'text', text: block.text, citations: block.citations ?? [] }
-    case 'thinking':
-      return {
-        type: 'thinking',
-        thinking: block.thinking,
-        signature: block.signature,
-        startedAt: now,
-      }
-    case 'server_tool_use':
-    case 'web_search_tool_result':
-    case 'web_fetch_tool_result':
-      return block
-    default:
-      return null
-  }
+const appendBlock = (
+  reply: AssistantMessage,
+  index: number,
+  block: ReplyBlock,
+  blockIndexes: Map<number, number>
+): AssistantMessage => {
+  blockIndexes.set(index, reply.blocks.length)
+  return { ...reply, blocks: [...reply.blocks, block] }
 }
 
 const updateBlock = (
@@ -79,53 +69,128 @@ const updateBlock = (
 }
 
 /**
- * 把一个流式事件合并进回复：只追加可识别的内容块，用本次请求的临时索引映射处理增量。
- * 跳过的块不占位；续写直接追加到已有内容之后，message_delta 更新结束原因与累计用量。
+ * 把一个中性流式事件 ChatEvent 合并进回复：只追加可识别的内容块，用本次请求的临时索引映射处理增量。
+ * 续写直接追加到已有内容之后，stop 事件更新结束原因与累计用量。
  */
-export const applyEvent = (
+export const applyChatEvent = (
   reply: AssistantMessage,
-  event: MessageStreamEvent,
+  event: ChatEvent,
   now: number,
   blockIndexes: Map<number, number>
 ): AssistantMessage => {
   const next: AssistantMessage =
     reply.status === 'streaming' ? reply : { ...reply, status: 'streaming' }
   switch (event.type) {
-    case 'message_start':
-      return { ...next, usage: event.message.usage ?? next.usage }
-    case 'content_block_start': {
+    case 'start':
+      return { ...next, usage: event.usage ?? next.usage }
+    case 'text_start':
       blockIndexes.delete(event.index)
-      const block = toReplyBlock(event.content_block, now)
-      if (!block) {
-        // 客户端工具内容不保存；未完成的工具往返也不能作为续写前缀。
-        return event.content_block.type === 'tool_use' ? { ...next, prefix: false } : next
-      }
-      blockIndexes.set(event.index, next.blocks.length)
-      return { ...next, blocks: [...next.blocks, block] }
-    }
-    case 'content_block_delta': {
+      return appendBlock(
+        next,
+        event.index,
+        { type: 'text', text: event.text, citations: event.citations ?? [] },
+        blockIndexes
+      )
+    case 'thinking_start':
+      blockIndexes.delete(event.index)
+      return appendBlock(
+        next,
+        event.index,
+        {
+          type: 'thinking',
+          thinking: event.thinking,
+          signature: event.signature ?? '',
+          startedAt: now,
+        },
+        blockIndexes
+      )
+    case 'search_use':
+      blockIndexes.delete(event.index)
+      return appendBlock(
+        next,
+        event.index,
+        {
+          type: 'server_tool_use',
+          id: event.id,
+          name: event.kind === 'read_link' ? 'deepseek_read_url' : 'deepseek_web_search',
+          input: event.input,
+          caller: { type: 'direct' },
+          kind: event.kind,
+        },
+        blockIndexes
+      )
+    case 'search_result':
+      blockIndexes.delete(event.index)
+      return appendBlock(
+        next,
+        event.index,
+        {
+          type: 'web_search_tool_result',
+          tool_use_id: event.toolUseId,
+          kind: event.kind,
+          content: event.results,
+        },
+        blockIndexes
+      )
+    case 'fetch_result':
+      blockIndexes.delete(event.index)
+      return appendBlock(
+        next,
+        event.index,
+        {
+          type: 'web_fetch_tool_result',
+          tool_use_id: event.toolUseId,
+          kind: event.kind,
+          content: event.content,
+          ...(event.signature !== undefined ? { signature: event.signature } : {}),
+        },
+        blockIndexes
+      )
+    case 'client_tool_use':
+      blockIndexes.delete(event.index)
+      // 客户端工具内容不保存；未完成的工具往返也不能作为续写前缀。
+      return { ...next, prefix: false }
+    case 'text_delta': {
       const index = blockIndexes.get(event.index)
       if (index === undefined) {
         return next
       }
-      const { delta } = event
-      return updateBlock(next, index, (block) => {
-        if (block.type === 'text' && delta.type === 'text_delta') {
-          return { ...block, text: block.text + delta.text }
-        }
-        if (block.type === 'thinking' && delta.type === 'thinking_delta') {
-          return { ...block, thinking: block.thinking + delta.thinking }
-        }
-        if (block.type === 'thinking' && delta.type === 'signature_delta') {
-          return { ...block, signature: (block.signature ?? '') + delta.signature }
-        }
-        if (block.type === 'text' && delta.type === 'citations_delta') {
-          return { ...block, citations: [...(block.citations ?? []), delta.citation] }
-        }
-        return block
-      })
+      return updateBlock(next, index, (block) =>
+        block.type === 'text' ? { ...block, text: block.text + event.delta } : block
+      )
     }
-    case 'content_block_stop': {
+    case 'thinking_delta': {
+      const index = blockIndexes.get(event.index)
+      if (index === undefined) {
+        return next
+      }
+      return updateBlock(next, index, (block) =>
+        block.type === 'thinking' ? { ...block, thinking: block.thinking + event.delta } : block
+      )
+    }
+    case 'signature_delta': {
+      const index = blockIndexes.get(event.index)
+      if (index === undefined) {
+        return next
+      }
+      return updateBlock(next, index, (block) =>
+        block.type === 'thinking'
+          ? { ...block, signature: (block.signature ?? '') + event.signature }
+          : block
+      )
+    }
+    case 'citation': {
+      const index = blockIndexes.get(event.index)
+      if (index === undefined) {
+        return next
+      }
+      return updateBlock(next, index, (block) =>
+        block.type === 'text'
+          ? { ...block, citations: [...(block.citations ?? []), event.citation] }
+          : block
+      )
+    }
+    case 'block_stop': {
       const index = blockIndexes.get(event.index)
       if (index === undefined) {
         return next
@@ -137,17 +202,25 @@ export const applyEvent = (
           : block
       )
     }
-    case 'message_delta':
+    case 'stop':
       return {
         ...next,
-        stopReason: event.delta.stop_reason,
-        stopDetails: event.delta.stop_details,
+        stopReason: event.reason,
+        stopDetails: event.details,
         usage: event.usage ?? next.usage,
       }
     default:
       return next
   }
 }
+
+/** 兼容入口：把旧 Anthropic 形状的 MessageStreamEvent 转为 ChatEvent 后合并进回复 */
+export const applyEvent = (
+  reply: AssistantMessage,
+  event: MessageStreamEvent,
+  now: number,
+  blockIndexes: Map<number, number>
+): AssistantMessage => applyChatEvent(reply, legacyEventToChatEvent(event), now, blockIndexes)
 
 /**
  * 回复结束：未结束的思考块以当前时间收尾。

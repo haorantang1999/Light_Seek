@@ -88,9 +88,14 @@ export const buildAnthropicWireBody = (
     }
   }
   if (provider.deepseekExtensions) {
-    wire.safety_check = rest.safety_check
+    wire.safety_check = rest.safety_check ?? { level: 'high' }
     if (modelSupportsServerTools(provider.id, rest.model)) {
-      wire.tools = rest.tools
+      wire.tools = rest.tools ?? [
+        { type: 'deepseek_read_url', name: 'deepseek_read_url' },
+        ...(body.search === true
+          ? [{ type: 'deepseek_web_search', name: 'deepseek_web_search' }]
+          : []),
+      ]
       if (rest.title) {
         wire.title = rest.title
       }

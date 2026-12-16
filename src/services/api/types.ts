@@ -187,12 +187,14 @@ export type CreateMessageRequest = {
   system: string
   messages: MessageParam[]
   thinking: { type: 'enabled' | 'disabled' }
-  tools: (DeepseekWebSearchTool | DeepseekReadUrlTool)[]
-  /** 是否开启内置联网搜索（由 client.ts 按厂商/模型转换成对应协议参数） */
+  /** DeepSeek 扩展工具列表（缺省由 DeepSeek adapter 根据 search 自动生成） */
+  tools?: (DeepseekWebSearchTool | DeepseekReadUrlTool)[]
+  /** 是否开启内置联网搜索（由各 adapter 按厂商/模型转换成对应协议参数） */
   search?: boolean
-  safety_check: { level: 'high' }
+  /** DeepSeek 安全审核配置（缺省由 DeepSeek adapter 自动填充 { level: 'high' }） */
+  safety_check?: { level: 'high' }
   title?: { enabled: boolean }
-  /** 思考强度；由 client.ts 按提供方映射到 output_config.effort 或 reasoning_effort */
+  /** 思考强度；由各 adapter 按提供方映射到 output_config.effort / reasoning_effort / thinking_budget */
   effort?: Effort
 }
 

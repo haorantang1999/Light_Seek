@@ -7,8 +7,8 @@ import {
   modelSupportsSearch,
   modelThinkingMode,
 } from '../../config/providers.js'
-import { ApiError, completeOnce, streamMessage } from '../api/client.js'
-import type { ChatModel, CreateMessageRequest, InlineData } from '../api/types.js'
+import { ApiError, completeOnce, streamChatEvents } from '../api/client.js'
+import type { ChatModel, InlineData } from '../api/types.js'
 import { extractFileIds, getFileErrorCode, isRetryableApiError } from '../api/errors.js'
 import {
   cancelUpload,
@@ -32,7 +32,7 @@ import {
 } from './drafts.js'
 import { createLatestReminder } from './latestReminder.js'
 import {
-  applyEvent,
+  applyChatEvent,
   canContinueReply,
   getContextRounds,
   getReplyText,
@@ -68,23 +68,10 @@ const currentModel = (): ChatModel => {
 const SYSTEM_PROMPT = '该助手为DeepSeek，由深度求索公司创造。'
 /** 保留最近打开的详情；当前会话、生成中及尚未成功保存的会话不淘汰。 */
 const SESSION_CACHE_LIMIT = 5
-/** 安全审核固定开启，所有请求都走扩展模式 */
-const SAFETY_CHECK = { level: 'high' } as const
 /** 服务端判定 file_id 失效后，重新补传并重发的最多次数（不含首次请求） */
 const FILE_RETRY_LIMIT = 2
 /** 退避基数，第 n 次重试等待 2^n 倍；连续失败达到上限就放弃，把原始报错展示出来 */
 const FILE_RETRY_BASE_DELAY = 1000
-
-/** 阅读链接始终开启，智能搜索开关控制是否另行声明搜索工具（含边想边搜）。 */
-const serverTools = (search: boolean): CreateMessageRequest['tools'] => {
-  const tools: CreateMessageRequest['tools'] = [
-    { type: 'deepseek_read_url', name: 'deepseek_read_url' },
-  ]
-  if (search) {
-    tools.push({ type: 'deepseek_web_search', name: 'deepseek_web_search' })
-  }
-  return tools
-}
 
 /** 允许自动补标题的请求；手动重命名后取消本轮标题写入，包含主动清空标题的情况。 */
 const titleRequests = new Set<AbortController>()
@@ -1285,6 +1272,14 @@ const runSwarm = async (
     }
   }
 
+  let sharedUrlContextPromise: Promise<string> | null = null
+  const getSwarmUrlContext = () => {
+    if (!sharedUrlContextPromise) {
+      sharedUrlContextPromise = prefetchUrlsContext(question.content, controller.signal)
+    }
+    return sharedUrlContextPromise
+  }
+
   try {
     const answers = await Promise.all(
       roster.members.map(async (member, index) => {
@@ -1299,10 +1294,16 @@ const runSwarm = async (
         const blockIndexes = new Map<number, number>()
         try {
           const prepared = await prepareFor(member.providerId, member.model)
-          const messages = toRequestMessages([], prepared.question)
+          const urlContext = !getProvider(member.providerId).deepseekExtensions
+            ? await getSwarmUrlContext()
+            : ''
+          const memberQuestion = urlContext
+            ? { ...prepared.question, content: `${prepared.question.content}\n\n${urlContext}` }
+            : prepared.question
+          const messages = toRequestMessages([], memberQuestion)
           cards[index] = { ...cards[index], status: 'streaming' }
           schedule()
-          const events = streamMessage(
+          const events = streamChatEvents(
             apiKeys[member.providerId] ?? '',
             {
               model: member.model,
@@ -1310,9 +1311,6 @@ const runSwarm = async (
               messages,
               thinking: { type: 'disabled' },
               search: false,
-              safety_check: SAFETY_CHECK,
-              // 成员不开联网搜索，避免 N 份搜索开销；阅读链接沿用默认
-              tools: serverTools(false),
               effort: memberEffort,
               ...(wantsTitle && index === 0 ? { title: { enabled: true } } : {}),
             },
@@ -1324,18 +1322,18 @@ const runSwarm = async (
             if (
               wantsTitle &&
               index === 0 &&
-              event.type === 'message_delta' &&
-              event.delta.title?.trim() &&
+              event.type === 'stop' &&
+              event.title?.trim() &&
               !controller.signal.aborted &&
               !get().importingHistory
             ) {
-              const title = event.delta.title.trim()
+              const title = event.title.trim()
               updateSession(sessionId, (current) =>
                 current.title ? current : { ...current, title }
               )
               titleRequests.delete(controller)
             }
-            draft = applyEvent(draft, event, Date.now(), blockIndexes)
+            draft = applyChatEvent(draft, event, Date.now(), blockIndexes)
             cards[index] = {
               ...cards[index],
               text: getReplyText(draft),
@@ -1513,21 +1511,15 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           initial.thinking ?? false,
           latestReminder
         )
-        const events = streamMessage(
+        const events = streamChatEvents(
           readApiKey(),
           {
-            model:
-              initial.model ??
-              (providerId === useSettings.getState().providerId
-                ? currentModel()
-                : getProvider(providerId).defaultModel),
+            model: requestModel,
             // 仅 DeepSeek 携带其官方身份系统提示，避免非 DeepSeek 厂商收到错误身份声明
             system: providerId === 'deepseek' ? SYSTEM_PROMPT : '',
             messages,
             thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
             search: initial.search ?? false,
-            safety_check: SAFETY_CHECK,
-            tools: serverTools(initial.search ?? false),
             effort: useSettings.getState().effort,
             ...(titleRequests.has(controller) ? { title: { enabled: true } } : {}),
           },
@@ -1537,20 +1529,26 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         )
         const blockIndexes = new Map<number, number>()
         for await (const event of events) {
-          receivedContent ||= event.type === 'content_block_start'
+          receivedContent ||=
+            event.type === 'text_start' ||
+            event.type === 'thinking_start' ||
+            event.type === 'search_use' ||
+            event.type === 'search_result' ||
+            event.type === 'fetch_result' ||
+            event.type === 'client_tool_use'
           if (
-            event.type === 'message_delta' &&
-            (event.delta.stop_reason === 'end_turn' || event.delta.stop_reason === 'max_tokens') &&
-            event.delta.title?.trim() &&
+            event.type === 'stop' &&
+            (event.reason === 'end_turn' || event.reason === 'max_tokens') &&
+            event.title?.trim() &&
             titleRequests.has(controller) &&
             !controller.signal.aborted &&
             !get().importingHistory
           ) {
-            const title = event.delta.title.trim()
+            const title = event.title.trim()
             updateSession(sessionId, (session) => (session.title ? session : { ...session, title }))
             titleRequests.delete(controller)
           }
-          reply = applyEvent(reply, event, Date.now(), blockIndexes)
+          reply = applyChatEvent(reply, event, Date.now(), blockIndexes)
           if (document.visibilityState === 'hidden') {
             flush()
           } else {
