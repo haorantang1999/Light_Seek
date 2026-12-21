@@ -1,3 +1,7 @@
+mod keyring_store;
+mod quick_ask;
+mod url_fetch;
+
 /// 把 Windows 系统代理设置写入环境变量，让 Rust 侧的 reqwest 走与浏览器相同的代理。
 ///
 /// 浏览器（WebView2）默认遵循系统代理，改为 Rust 侧发请求后若不继承，
@@ -73,7 +77,23 @@ fn apply_system_proxy() {}
 pub fn run() {
   apply_system_proxy();
   tauri::Builder::default()
+    .manage(keyring_store::KeyringState::default())
+    .manage(quick_ask::QuickAskState::default())
     .plugin(tauri_plugin_http::init())
+    .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+    .invoke_handler(tauri::generate_handler![
+      keyring_store::set_provider_key,
+      keyring_store::delete_provider_key,
+      keyring_store::get_provider_key,
+      keyring_store::get_provider_key_statuses,
+      url_fetch::fetch_public_url,
+      quick_ask::set_quick_ask_shortcut,
+      quick_ask::get_quick_ask_shortcut,
+      quick_ask::toggle_quick_ask_window,
+      quick_ask::hide_quick_ask_window,
+      quick_ask::resize_quick_ask_window,
+      quick_ask::handoff_quick_ask,
+    ])
     .setup(|app| {
       if cfg!(debug_assertions) {
         app.handle().plugin(
@@ -81,6 +101,15 @@ pub fn run() {
             .level(log::LevelFilter::Info)
             .build(),
         )?;
+      }
+      // 预创建隐藏悬浮快问窗并注册默认全局热键（若被占用不阻断主窗口启动）
+      if let Err(err) = quick_ask::ensure_quick_ask_window(app.handle()) {
+        log::warn!("{err}");
+      }
+      if let Err(err) =
+        quick_ask::register_shortcut(app.handle(), quick_ask::DEFAULT_QUICK_ASK_SHORTCUT)
+      {
+        log::warn!("default quick-ask shortcut registration skipped: {err}");
       }
       Ok(())
     })

@@ -1,6 +1,6 @@
 [package]
 name = "Light_Seek"
-version = "0.1.6"
+version = "0.2.0"
 description = "Light_Seek —— 打开即聊的 Windows 桌面 AI 聊天"
 authors = ["you"]
 license = "MIT"
@@ -25,7 +25,15 @@ tauri = { version = "2.13.0", features = [] }
 tauri-plugin-log = "2"
 # 由 Rust 侧发起 HTTP 请求，绕开 WebView 的跨域限制（Qwen / GLM 的 Anthropic 兼容接口不放行浏览器 origin）
 tauri-plugin-http = "2.10.0"
+# 全局热键呼出桌面悬浮快问窗
+tauri-plugin-global-shortcut = "2.4"
+# 专用公网 URL 预抓取命令（SSRF + DNS 解析二次 IP 校验），与模型 HTTP 白名单隔离
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "brotli", "deflate"] }
+tokio = { version = "1", features = ["net", "time"] }
+url = "2.5"
 
 [target.'cfg(windows)'.dependencies]
 # 读取系统代理设置，让 Rust 侧请求与浏览器行为一致
 winreg = "0.52"
+# Windows 凭据管理器加密存取 API Key（服务命名空间 com.lightseek.desktop）
+keyring = { version = "3.6", default-features = false, features = ["windows-native"] }

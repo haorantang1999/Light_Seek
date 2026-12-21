@@ -102,3 +102,58 @@
   gap: 8px;
   margin: 6px 10px 10px;
 }
+
+.quotesGroup {
+  max-width: calc(100% - 88px);
+  margin-bottom: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-markdown-code-block);
+  overflow: hidden;
+  font-size: 12.5px;
+}
+
+.quotesToggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 10px;
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-brand-text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.quotesList {
+  padding: 0 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.quoteCard {
+  padding: 6px 8px;
+  border-radius: 8px;
+  border-left: 2px solid var(--dsw-alias-brand-primary);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.quoteMeta {
+  margin-bottom: 3px;
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.quoteText {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 96px;
+  overflow-y: auto;
+  font-family: inherit;
+}

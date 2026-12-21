@@ -3,6 +3,7 @@
 export const MANIFEST_PATH = 'manifest.json'
 export const USER_PATH = 'user.json'
 export const INDEX_PATH = 'chat_session_index.json'
+export const MARGIN_THREADS_PATH = 'margin_threads.json'
 
 export const sessionPath = (sessionId: string) => `chat_sessions/${sessionId}.json`
 

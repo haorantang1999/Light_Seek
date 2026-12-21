@@ -9,11 +9,14 @@ import {
   useSwarmLineupOpen,
 } from '../../services/chat/swarmState.js'
 import {
+  defaultModelFor,
   modelOptions,
+  setSwarmCrossCritique,
   setSwarmManagerModel,
   setSwarmMembers,
   useSettings,
 } from '../../services/settings.js'
+import { syncDynamicModels } from '../../services/api/client.js'
 import { Button } from '../base/Button.js'
 import { Modal } from '../base/Modal.js'
 import { Select } from '../base/Select.js'
@@ -40,11 +43,13 @@ export const SwarmRosterModal = ({ sessionId }: { sessionId: string | null }) =>
   const savedMembers = useSettings((state) => state.swarmMembers)
   const savedManager = useSettings((state) => state.swarmManagerModel)
   const savedManagerProvider = useSettings((state) => state.swarmManagerProvider)
+  const savedCrossCritique = useSettings((state) => state.swarmCrossCritique)
 
-  const currentModel = model ?? getProvider(providerId).defaultModel
+  const currentModel = model ?? defaultModelFor(providerId, fetchedModels)
   const [members, setMembers] = useState<SwarmMember[]>([])
   const [managerProvider, setManagerProvider] = useState(providerId)
   const [managerModel, setManagerModel] = useState(currentModel)
+  const [crossCritique, setCrossCritique] = useState(savedCrossCritique)
 
   /**
    * 记住的阵容可能来自旧版本：厂商已下线、模型已从列表移除时必须回落，
@@ -57,7 +62,7 @@ export const SwarmRosterModal = ({ sessionId }: { sessionId: string | null }) =>
       providerId: provider.id,
       model: options.some((item) => item.value === member.model)
         ? member.model
-        : provider.defaultModel,
+        : defaultModelFor(provider.id, fetchedModels),
     }
   }
 
@@ -79,10 +84,24 @@ export const SwarmRosterModal = ({ sessionId }: { sessionId: string | null }) =>
     const usable =
       savedManager !== null &&
       modelOptions(nextProvider, fetchedModels).some((item) => item.value === savedManager)
-    setManagerModel(usable ? savedManager : getProvider(nextProvider).defaultModel)
+    setManagerModel(usable ? savedManager : defaultModelFor(nextProvider, fetchedModels))
+    setCrossCritique(savedCrossCritique)
     // 只在打开时初始化一次，避免覆盖用户刚改的值
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
+
+  // 动态厂商模型拉取完成后，自动补齐弹窗里尚未落定模型的行
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+    setMembers((current) =>
+      current.map((item) =>
+        item.model ? item : { ...item, model: defaultModelFor(item.providerId, fetchedModels) }
+      )
+    )
+    setManagerModel((current) => current || defaultModelFor(managerProvider, fetchedModels))
+  }, [open, fetchedModels, managerProvider])
 
   if (!open) {
     return null
@@ -91,15 +110,24 @@ export const SwarmRosterModal = ({ sessionId }: { sessionId: string | null }) =>
   const changeMember = (index: number, patch: Partial<SwarmMember>) => {
     setMembers((current) => current.map((item, i) => (i === index ? { ...item, ...patch } : item)))
   }
-  /** 换厂商后旧模型属于别家，直接落到新厂商的默认模型 */
-  const changeMemberProvider = (index: number, next: string) =>
-    changeMember(index, { providerId: next, model: getProvider(next).defaultModel })
+  /** 换厂商后旧模型属于别家，直接落到新厂商的默认模型；动态厂商无缓存时顺带拉取 */
+  const changeMemberProvider = (index: number, next: string) => {
+    const nextModel = defaultModelFor(next, fetchedModels)
+    changeMember(index, { providerId: next, model: nextModel })
+    if (!nextModel) {
+      void syncDynamicModels(next)
+    }
+  }
   const changeManagerProvider = (next: string) => {
+    const nextModel = defaultModelFor(next, fetchedModels)
     setManagerProvider(next)
-    setManagerModel(getProvider(next).defaultModel)
+    setManagerModel(nextModel)
+    if (!nextModel) {
+      void syncDynamicModels(next)
+    }
   }
 
-  /** 用到的厂商都要有 Key；主导模型不能与任一成员相同（按厂商 + 模型判断） */
+  /** 用到的厂商都要有 Key 且已具备可用模型；主导模型不能与任一成员相同（按厂商 + 模型判断） */
   const check = () => {
     if (members.length < MIN_MEMBERS) {
       showToast({ key: 'swarmTooFewMembers', type: 'error' })
@@ -113,6 +141,10 @@ export const SwarmRosterModal = ({ sessionId }: { sessionId: string | null }) =>
         params: { provider: getProvider(missing).label },
         type: 'error',
       })
+      return false
+    }
+    if (!managerModel || members.some((member) => !member.model)) {
+      showToast({ key: 'chatModelRequired', type: 'error' })
       return false
     }
     if (
@@ -132,8 +164,9 @@ export const SwarmRosterModal = ({ sessionId }: { sessionId: string | null }) =>
     }
     setSwarmMembers(members)
     setSwarmManagerModel(managerModel, managerProvider)
+    setSwarmCrossCritique(crossCritique)
     closeSwarmLineup()
-    sendMessage(sessionId, { members, managerProvider, managerModel })
+    sendMessage(sessionId, { members, managerProvider, managerModel, crossCritique })
   }
 
   const picker = (
@@ -142,22 +175,27 @@ export const SwarmRosterModal = ({ sessionId }: { sessionId: string | null }) =>
     onProvider: (value: string) => void,
     onModel: (value: string) => void,
     label: string
-  ) => (
-    <>
-      <Select
-        ariaLabel={`${label} ${t('chatModelGroup')}`}
-        value={provider}
-        options={PROVIDER_OPTIONS}
-        onChange={onProvider}
-      />
-      <Select
-        ariaLabel={`${label} ${t('chatModel')}`}
-        value={modelValue}
-        options={modelOptions(provider, fetchedModels)}
-        onChange={onModel}
-      />
-    </>
-  )
+  ) => {
+    const options = modelOptions(provider, fetchedModels)
+    return (
+      <>
+        <Select
+          ariaLabel={`${label} ${t('chatModelGroup')}`}
+          value={provider}
+          options={PROVIDER_OPTIONS}
+          onChange={onProvider}
+        />
+        <Select
+          ariaLabel={`${label} ${t('chatModel')}`}
+          value={modelValue}
+          placeholder={t('chatModelSelectPlaceholder')}
+          disabled={options.length === 0}
+          options={options}
+          onChange={onModel}
+        />
+      </>
+    )
+  }
 
   return (
     <Modal
@@ -219,6 +257,17 @@ export const SwarmRosterModal = ({ sessionId }: { sessionId: string | null }) =>
           setManagerModel,
           t('swarmManagerModel')
         )}
+      </div>
+      <div className={styles.optionBox}>
+        <label className={styles.optionLabel}>
+          <input
+            type="checkbox"
+            checked={crossCritique}
+            onChange={(event) => setCrossCritique(event.target.checked)}
+          />
+          <span>{t('swarmCrossCritiqueToggle')}</span>
+        </label>
+        <p className={styles.optionHint}>{t('swarmCrossCritiqueHint')}</p>
       </div>
     </Modal>
   )

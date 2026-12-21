@@ -1,11 +1,20 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { getModelSpec, getProvider } from '../src/config/providers.js'
-import { modelSupportsVision, useSettings } from '../src/services/settings.js'
+import {
+  defaultModelFor,
+  modelOptions,
+  modelSupportsVision,
+  setFetchedModels,
+  useSettings,
+} from '../src/services/settings.js'
 import '../src/services/api/client.js'
 import {
   buildAnthropicWireBody,
+  buildGeminiBody,
   buildOpenAIBody,
+  buildOpenAIResponsesBody,
+  buildOpenCodeAnthropicBody,
   buildRequestContext,
   createAdapterForProvider,
   createAnthropicAdapter,
@@ -407,8 +416,547 @@ describe('Phase 1: OpenCode Go adapter, header isolation & model filtering', () 
   it('localizes OpenCode Go errors (MissingSessionID, EntitlementError, quota)', () => {
     assert.equal(localMessageFor('MissingSessionID: x-opencode-session required', 400)?.key, 'replyGoMissingSession')
     assert.equal(localMessageFor('EntitlementError: model not included in plan', 403)?.key, 'replyGoEntitlementError')
+    assert.equal(
+      localMessageFor(
+        "Model kimi-k2.5 isn't included in OpenCode Go. See the models it includes at https://opencode.ai/console/go.",
+        400
+      )?.key,
+      'replyGoEntitlementError'
+    )
     assert.equal(localMessageFor('Monthly usage limit exceeded', 429)?.key, 'replyGoQuotaExceeded')
     assert.equal(localMessageFor('product is not activated', 403)?.key, 'replyModelNotActivated')
+  })
+
+  it('has no hardcoded stale presets for OpenCode Go and verifies key via /v1/usage without model dependency', async () => {
+    const goProvider = getProvider('opencode-go')
+    assert.deepEqual(goProvider.models, [])
+    assert.equal(goProvider.defaultModel, '')
+
+    const calls: Array<{ url: string; method: string; headers: Record<string, string> }> = []
+    const okUsageFetch: typeof fetch = async (input, init) => {
+      calls.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        headers: (init?.headers ?? {}) as Record<string, string>,
+      })
+      if (String(input).endsWith('/v1/usage')) {
+        return new Response(JSON.stringify({ rolling: { used: 0 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      throw new Error(`unexpected call: ${String(input)}`)
+    }
+
+    const adapter = createOpenCodeGoAdapter(goProvider, { fetcher: okUsageFetch })
+    await adapter.verify(
+      buildRequestContext({
+        providerId: 'opencode-go',
+        modelId: '',
+        apiKey: 'oc_sk_valid',
+        purpose: 'verify',
+      })
+    )
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].url, 'https://opencode.ai/inference/go/v1/usage')
+    assert.equal(calls[0].method, 'GET')
+    assert.equal(calls[0].headers.Authorization, 'Bearer oc_sk_valid')
+    assert.equal(calls[0].headers['x-opencode-session'], undefined)
+  })
+
+  it('fails immediately on 401 and falls back to live /v1/models when /v1/usage returns 403', async () => {
+    const goProvider = getProvider('opencode-go')
+
+    // 401 from /v1/usage must fail immediately without probing /v1/models
+    const unauthCalls: string[] = []
+    const unauthAdapter = createOpenCodeGoAdapter(goProvider, {
+      fetcher: async (input) => {
+        unauthCalls.push(String(input))
+        return new Response(JSON.stringify({ error: { message: 'Invalid API key' } }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      },
+    })
+    await assert.rejects(
+      () =>
+        unauthAdapter.verify(
+          buildRequestContext({
+            providerId: 'opencode-go',
+            modelId: '',
+            apiKey: 'oc_sk_bad',
+            purpose: 'verify',
+          })
+        ),
+      (err: unknown) => err instanceof Error && 'status' in err && (err as { status?: number }).status === 401
+    )
+    assert.deepEqual(unauthCalls, ['https://opencode.ai/inference/go/v1/usage'])
+
+    // 403 from /v1/usage (restricted key lacking Usage:Read) falls back to live /v1/models + real endpoint
+    const fallbackCalls: Array<{ url: string; body?: Record<string, unknown>; headers: Record<string, string> }> = []
+    const fallbackAdapter = createOpenCodeGoAdapter(goProvider, {
+      fetcher: async (input, init) => {
+        const url = String(input)
+        const headers = (init?.headers ?? {}) as Record<string, string>
+        const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined
+        fallbackCalls.push({ url, body, headers })
+        if (url.endsWith('/v1/usage')) {
+          return new Response(JSON.stringify({ error: { message: 'Missing Usage:Read scope' } }), {
+            status: 403,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        if (url.endsWith('/v1/models')) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: 'deepseek-v4.1-flash',
+                  name: 'DeepSeek V4.1 Flash 1214',
+                  type: 'chat',
+                  recommended_api: 'chat-completions',
+                  api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/go/openai/v1' } },
+                  go: { monthly_usage: { go: 100 }, featured: true },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        if (url.endsWith('/openai/v1/chat/completions')) {
+          return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        throw new Error(`unexpected url: ${url}`)
+      },
+    })
+    await fallbackAdapter.verify(
+      buildRequestContext({
+        providerId: 'opencode-go',
+        modelId: '',
+        apiKey: 'oc_sk_restricted',
+        purpose: 'verify',
+      })
+    )
+    assert.equal(fallbackCalls.length, 3)
+    assert.equal(fallbackCalls[0].url, 'https://opencode.ai/inference/go/v1/usage')
+    assert.equal(fallbackCalls[1].url, 'https://opencode.ai/inference/go/v1/models')
+    assert.equal(fallbackCalls[2].url, 'https://opencode.ai/inference/go/openai/v1/chat/completions')
+    assert.equal(fallbackCalls[2].body?.model, 'deepseek-v4.1-flash')
+    assert.ok(fallbackCalls[2].headers['x-opencode-session'])
+  })
+
+  it('parses live OpenCode Go catalog schema across all 4 chat protocols (openai, anthropic, responses, gemini)', () => {
+    const models = parseOpenCodeModels({
+      data: [
+        {
+          id: 'kimi-k3',
+          name: 'Kimi K3',
+          type: 'chat',
+          recommended_api: 'chat-completions',
+          api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/go/openai/v1' } },
+          capabilities: { reasoning: { supported: true, effort: ['max'] } },
+          go: { monthly_usage: { go: 15 }, featured: false },
+        },
+        {
+          id: 'beam-contributor',
+          name: 'Beam Contributor',
+          type: 'chat',
+          recommended_api: 'chat-completions',
+          api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/go/openai/v1' } },
+          go: { monthly_usage: null, featured: false },
+        },
+        {
+          id: 'gpt-6-luna',
+          name: 'GPT-6 Luna',
+          type: 'chat',
+          recommended_api: 'responses',
+          api: { responses: { base_url: 'https://opencode.ai/inference/go/openai/v1' } },
+          capabilities: { reasoning: { supported: true, effort: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] } },
+          go: { monthly_usage: { go: 15 }, featured: true },
+        },
+        {
+          id: 'gemini-4-argon',
+          name: 'Gemini 4 Argon',
+          type: 'chat',
+          recommended_api: 'interactions',
+          api: { interactions: {}, 'generate-content': { base_url: 'https://opencode.ai/inference/go/google/v1beta' } },
+          capabilities: { reasoning: { supported: true, effort: ['low', 'medium', 'high'] } },
+          go: { monthly_usage: { go: 15 }, featured: false },
+        },
+        {
+          id: 'claude-haiku-5-5',
+          name: 'Claude Haiku 5.5',
+          type: 'chat',
+          recommended_api: 'messages',
+          api: { messages: { base_url: 'https://opencode.ai/inference/go/anthropic/v1' } },
+          capabilities: { reasoning: { supported: true, toggle: true, effort: ['low', 'high'] } },
+          go: { monthly_usage: { go: 15 }, featured: true },
+        },
+        {
+          id: 'hy4-flash',
+          name: 'Hy4 flash',
+          type: 'chat',
+          recommended_api: 'chat-completions',
+          api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/go/openai/v1' } },
+          capabilities: { reasoning: { supported: true, effort: ['none', 'high'] } },
+          go: { monthly_usage: { go: 100 }, featured: true },
+        },
+        {
+          id: 'jev-1.16',
+          name: 'Jev 1.16',
+          type: 'decision',
+          recommended_api: 'systemone',
+          api: { systemone: {} },
+        },
+        {
+          id: 'gemini-embedding-2',
+          name: 'Gemini Embedding 2',
+          type: 'embedding',
+          recommended_api: 'embeddings',
+          api: { embeddings: {} },
+        },
+      ],
+    })
+    assert.deepEqual(
+      models.map((m) => m.id),
+      ['gpt-6-luna', 'claude-haiku-5-5', 'hy4-flash', 'kimi-k3', 'beam-contributor', 'gemini-4-argon']
+    )
+    assert.equal(models[0].recommendedApi, 'responses')
+    assert.equal(models[0].thinking, 'toggle')
+    assert.equal(models[1].recommendedApi, 'anthropic')
+    assert.equal(models[1].thinking, 'toggle')
+    assert.equal(models[1].thinkingApi, 'adaptive')
+    assert.deepEqual(models[1].effortValues, ['low', 'high'])
+    assert.equal(models[1].quota?.monthly, 15)
+    assert.equal(models[2].recommendedApi, 'openai')
+    assert.equal(models[2].thinking, 'toggle')
+    assert.equal(models[2].quota?.monthly, 100)
+    assert.equal(models[3].recommendedApi, 'openai')
+    assert.equal(models[3].thinking, 'forced')
+    assert.equal(models[4].recommendedApi, 'openai')
+    assert.equal(models[5].recommendedApi, 'gemini')
+    assert.equal(models[5].thinking, 'forced')
+  })
+
+  it('routes OpenCode Go streaming & completeOnce over OpenAI Responses and Gemini endpoints', async () => {
+    const goProvider = getProvider('opencode-go')
+    const captured: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = []
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input)
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {}
+      captured.push({ url, headers, body })
+      if (url.endsWith('/v1/models')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'gpt-6-luna',
+                type: 'chat',
+                recommended_api: 'responses',
+                api: { responses: {} },
+                capabilities: { reasoning: { supported: true, effort: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] } },
+                go: { monthly_usage: { go: 15 }, featured: true },
+              },
+              {
+                id: 'grok-4.7',
+                type: 'chat',
+                recommended_api: 'responses',
+                api: { responses: {} },
+                capabilities: { reasoning: { supported: true, effort: ['low', 'medium', 'high', 'xhigh'] } },
+                go: { monthly_usage: { go: 15 } },
+              },
+              {
+                id: 'gemini-4-argon',
+                type: 'chat',
+                recommended_api: 'interactions',
+                api: { interactions: {}, 'generate-content': {} },
+                capabilities: { reasoning: { supported: true, effort: ['low', 'medium', 'high'] } },
+                go: { monthly_usage: { go: 15 } },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (url.endsWith('/openai/v1/responses')) {
+        if (body.stream === true) {
+          return sseResponse([
+            'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_1","model":"gpt-6-luna"}}\n\n',
+            'event: response.reasoning_summary_text.delta\ndata: {"type":"response.reasoning_summary_text.delta","delta":"thinking..."}\n\n',
+            'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"hello from gpt-6"}\n\n',
+            'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_1","model":"gpt-6-luna","usage":{"input_tokens":5,"output_tokens":10}}}\n\n',
+          ])
+        }
+        return new Response(JSON.stringify({ output_text: 'title from responses' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/google/v1beta/models/gemini-4-argon:streamGenerateContent')) {
+        return sseResponse([
+          'data: {"responseId":"g_1","modelVersion":"gemini-4-argon","candidates":[{"content":{"role":"model","parts":[{"text":"plan","thought":true}]}}]}\n\n',
+          'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"hello from gemini"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":6}}\n\n',
+        ])
+      }
+      if (url.includes('/google/v1beta/models/gemini-4-argon:generateContent')) {
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: 'thought', thought: true }, { text: 'title from gemini' }] } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      throw new Error(`unexpected url: ${url}`)
+    }
+
+    const adapter = createOpenCodeGoAdapter(goProvider, { fetcher: mockFetch })
+    const listed = await adapter.listModels!({ apiKey: 'oc_sk_1' })
+    assert.equal(listed.length, 3)
+
+    // Verify Responses wire body for GPT-6 (toggle OFF -> effort: none) and Grok (max -> xhigh, no summary)
+    const gptOff = buildOpenAIResponsesBody(
+      goProvider,
+      makeReq({ model: 'gpt-6-luna', thinking: { type: 'disabled' }, effort: 'max' }),
+      listed[0],
+      true
+    )
+    assert.deepEqual(gptOff.reasoning, { effort: 'none' })
+
+    const grokMax = buildOpenAIResponsesBody(
+      goProvider,
+      makeReq({ model: 'grok-4.7', thinking: { type: 'enabled' }, effort: 'max' }),
+      listed[1],
+      true
+    )
+    assert.deepEqual(grokMax.reasoning, { effort: 'xhigh' })
+
+    // Verify Gemini wire body clamps max -> high
+    const geminiMax = buildGeminiBody(
+      goProvider,
+      makeReq({ model: 'gemini-4-argon', thinking: { type: 'enabled' }, effort: 'max' }),
+      listed[2]
+    )
+    assert.deepEqual(
+      (geminiMax.generationConfig as Record<string, unknown>).thinkingConfig,
+      { thinkingLevel: 'high', includeThoughts: true }
+    )
+
+    // Stream GPT-6 via /openai/v1/responses
+    const ac = new AbortController()
+    const gptEvents: MessageStreamEvent[] = []
+    for await (const ev of adapter.stream(
+      {
+        providerId: 'opencode-go',
+        modelId: 'gpt-6-luna',
+        apiKey: 'oc_sk_1',
+        sessionId: 'sess-r1',
+        userAgent: 'LightSeek/0.1.6',
+        appVersion: '0.1.6',
+        purpose: 'chat',
+      },
+      makeReq({ model: 'gpt-6-luna', thinking: { type: 'enabled' }, effort: 'high' }),
+      ac.signal
+    )) {
+      gptEvents.push(ev)
+    }
+    assert.equal(gptEvents.at(-1)?.type, 'message_stop')
+    assert.ok(
+      gptEvents.some(
+        (ev) => ev.type === 'content_block_delta' && ev.delta.type === 'thinking_delta' && ev.delta.thinking === 'thinking...'
+      )
+    )
+    assert.ok(
+      gptEvents.some(
+        (ev) => ev.type === 'content_block_delta' && ev.delta.type === 'text_delta' && ev.delta.text === 'hello from gpt-6'
+      )
+    )
+
+    // Stream Gemini 4 Argon via /google/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse
+    const geminiEvents: MessageStreamEvent[] = []
+    for await (const ev of adapter.stream(
+      {
+        providerId: 'opencode-go',
+        modelId: 'gemini-4-argon',
+        apiKey: 'oc_sk_1',
+        sessionId: 'sess-g1',
+        userAgent: 'LightSeek/0.1.6',
+        appVersion: '0.1.6',
+        purpose: 'chat',
+      },
+      makeReq({ model: 'gemini-4-argon', thinking: { type: 'enabled' }, effort: 'max' }),
+      ac.signal
+    )) {
+      geminiEvents.push(ev)
+    }
+    assert.equal(geminiEvents.at(-1)?.type, 'message_stop')
+    assert.ok(
+      geminiEvents.some(
+        (ev) => ev.type === 'content_block_delta' && ev.delta.type === 'thinking_delta' && ev.delta.thinking === 'plan'
+      )
+    )
+    assert.ok(
+      geminiEvents.some(
+        (ev) => ev.type === 'content_block_delta' && ev.delta.type === 'text_delta' && ev.delta.text === 'hello from gemini'
+      )
+    )
+
+    // completeOnce on both Responses and Gemini
+    const respOnce = await adapter.completeOnce!(
+      {
+        providerId: 'opencode-go',
+        modelId: 'gpt-6-luna',
+        apiKey: 'oc_sk_1',
+        sessionId: 'sess-r1',
+        userAgent: 'LightSeek/0.1.6',
+        appVersion: '0.1.6',
+        purpose: 'title',
+      },
+      { system: 'sys', userText: 'hi', effort: 'medium' },
+      ac.signal
+    )
+    assert.equal(respOnce.text, 'title from responses')
+
+    const geminiOnce = await adapter.completeOnce!(
+      {
+        providerId: 'opencode-go',
+        modelId: 'gemini-4-argon',
+        apiKey: 'oc_sk_1',
+        sessionId: 'sess-g1',
+        userAgent: 'LightSeek/0.1.6',
+        appVersion: '0.1.6',
+        purpose: 'title',
+      },
+      { system: 'sys', userText: 'hi', effort: 'medium' },
+      ac.signal
+    )
+    assert.equal(geminiOnce.text, 'title from gemini')
+
+    assert.equal(captured[1].url, 'https://opencode.ai/inference/go/openai/v1/responses')
+    assert.equal(captured[1].headers['anthropic-version'], undefined)
+    assert.equal(captured[1].headers['x-opencode-session'], 'sess-r1')
+    assert.equal(
+      captured[2].url,
+      'https://opencode.ai/inference/go/google/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse'
+    )
+    assert.equal(captured[2].headers['anthropic-version'], undefined)
+    assert.equal(captured[2].headers['x-opencode-session'], 'sess-g1')
+  })
+
+  it('builds OpenCode Go Anthropic bodies with adaptive thinking for Claude and budget_tokens for budget models', () => {
+    const goProvider = getProvider('opencode-go')
+    const parsed = parseOpenCodeModels({
+      data: [
+        {
+          id: 'claude-haiku-5-5',
+          type: 'chat',
+          recommended_api: 'messages',
+          api: { messages: { base_url: 'https://opencode.ai/inference/go/anthropic/v1' } },
+          capabilities: {
+            reasoning: { supported: true, toggle: true, effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
+          },
+          go: { monthly_usage: { go: 15 } },
+        },
+        {
+          id: 'qwen4-max',
+          type: 'chat',
+          recommended_api: 'messages',
+          api: { messages: { base_url: 'https://opencode.ai/inference/go/anthropic/v1' } },
+          capabilities: {
+            reasoning: { supported: true, toggle: true, effort: ['low', 'high', 'xhigh'], budget: { max: 262144 } },
+          },
+          go: { monthly_usage: { go: 15 } },
+        },
+        {
+          id: 'minimax-m3',
+          type: 'chat',
+          recommended_api: 'messages',
+          api: { messages: { base_url: 'https://opencode.ai/inference/go/anthropic/v1' } },
+          capabilities: { reasoning: { supported: true, toggle: true } },
+          go: { monthly_usage: { go: 60 } },
+        },
+      ],
+    })
+    const [claudeSpec, qwenSpec, minimaxSpec] = parsed
+    assert.equal(claudeSpec.thinkingApi, 'adaptive')
+    assert.equal(qwenSpec.thinkingApi, 'budget')
+    assert.equal(minimaxSpec.thinkingApi, 'budget')
+
+    // Claude 5.5 thinking ON + max -> adaptive + output_config.effort (no budget_tokens)
+    const claudeOn = buildOpenCodeAnthropicBody(
+      goProvider,
+      makeReq({ model: 'claude-haiku-5-5', thinking: { type: 'enabled' }, effort: 'max' }),
+      claudeSpec
+    )
+    assert.deepEqual(claudeOn.thinking, { type: 'adaptive' })
+    assert.deepEqual(claudeOn.output_config, { effort: 'max' })
+
+    // Claude 5.5 thinking OFF + max -> disabled only (no output_config.effort)
+    const claudeOff = buildOpenCodeAnthropicBody(
+      goProvider,
+      makeReq({ model: 'claude-haiku-5-5', thinking: { type: 'disabled' }, effort: 'max' }),
+      claudeSpec
+    )
+    assert.deepEqual(claudeOff.thinking, { type: 'disabled' })
+    assert.equal(claudeOff.output_config, undefined)
+
+    // Qwen / MiniMax on Go Anthropic route thinking ON -> enabled + budget_tokens (< max_tokens), no output_config
+    const qwenOn = buildOpenCodeAnthropicBody(
+      goProvider,
+      makeReq({ model: 'qwen4-max', thinking: { type: 'enabled' }, effort: 'high' }),
+      qwenSpec
+    )
+    assert.deepEqual(qwenOn.thinking, { type: 'enabled', budget_tokens: 8192 })
+    assert.equal(qwenOn.output_config, undefined)
+
+    const minimaxOn = buildOpenCodeAnthropicBody(
+      goProvider,
+      makeReq({ model: 'minimax-m3', thinking: { type: 'enabled' }, effort: 'max' }),
+      minimaxSpec
+    )
+    assert.deepEqual(minimaxOn.thinking, { type: 'enabled', budget_tokens: 16384 })
+    assert.equal(minimaxOn.output_config, undefined)
+
+    // Stale cached Claude entry without persisted thinkingApi still infers adaptive
+    const staleAdapter = createOpenCodeGoAdapter(goProvider, {
+      getSavedModel: (id) =>
+        id === 'claude-haiku-5-5' ? { id, recommendedApi: 'anthropic', thinking: 'toggle' } : undefined,
+    })
+    assert.equal(staleAdapter.resolveModel!('claude-haiku-5-5').thinkingApi, 'adaptive')
+  })
+
+  it('resolves dynamic defaultModelFor and isolates setFetchedModels across providers', () => {
+    const prev = useSettings.getState()
+    try {
+      useSettings.setState({
+        providerId: 'deepseek',
+        model: 'deepseek-v4-pro',
+        fetchedModels: {},
+      })
+      assert.equal(defaultModelFor('opencode-go'), '')
+      assert.deepEqual(modelOptions('opencode-go'), [])
+
+      setFetchedModels('opencode-go', [
+        { id: 'deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', recommendedApi: 'openai' },
+        { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', recommendedApi: 'anthropic' },
+      ])
+      // 更新非当前厂商的模型列表不得覆盖当前厂商已选模型
+      assert.equal(useSettings.getState().model, 'deepseek-v4-pro')
+      assert.equal(defaultModelFor('opencode-go'), 'deepseek-v4.1-flash')
+      assert.deepEqual(
+        modelOptions('opencode-go').map((o) => o.value),
+        ['deepseek-v4.1-flash', 'claude-haiku-5-5']
+      )
+    } finally {
+      useSettings.setState({
+        providerId: prev.providerId,
+        model: prev.model,
+        fetchedModels: prev.fetchedModels,
+      })
+    }
   })
 
   it('supports OpenAI protocol + Rust channel via createAdapterForProvider', () => {

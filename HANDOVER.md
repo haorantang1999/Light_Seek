@@ -1,429 +1,289 @@
 # Light_Seek 开发交接文档
 
-面向接手本项目的开发者。读完这一篇应当能独立完成构建、定位代码、做常见改动、验证并发布。
+面向接手本项目的开发者。读完这一篇即可独立完成环境配置、构建打包、架构定位、功能开发、自动化测试与发布。
 
-> 最后更新：2026-12-15。
-> 当前工作区干净（`git status` 只剩未跟踪的 `.workbuddy/`，按约定不提交）；最新提交已推送，默认分支为 `light_seek-dev`。
+> 最后更新：2026-12-21。
+> 当前版本：`0.2.0`（`DB_VERSION = 12`，`EXPORT_FORMAT_VERSION = 4`）；默认与活跃分支：`light_seek-dev`。
+> `技术增强规格书.md` 规划的四大模块（Phase A–C）已于 `v0.2.0` 全部落地，仍在生效的架构约束、行为不变量与数据契约统一汇总于本文。
 
-## 一、项目定位
+## 一、项目定位与当前快照
 
 Light_Seek 是基于 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT）二次开发的 Windows 桌面 AI 聊天应用。
 
-产品主张是**专注把「聊天」做深**，而不是把聊天框膨胀成 Agent 工作台：不做任务规划、工具编排和自动化流程，只把多模型对话、思考、搜索、引用、附件、会话管理、Markdown 输出等聊天本身的能力做完整。蜂群模式是「聊天增强」——同一个 prompt 交给多个模型各自完整回答，再由主导模型汇总——不是 Agent 编排。
+核心产品边界：**零后端、本地优先、专注把「聊天」做深，不做 Agent 任务编排工作台**。所有能力都围绕多模型对话、思考、联网/链接阅读、附件、蜂群对比、会话分支与 Markdown 输出展开。
 
-上游提供聊天 UI、流式逻辑、Markdown 渲染与会话存储；二开增加了：
-
-- Tauri v2 桌面外壳与品牌替换
-- 多厂商适配层（DeepSeek / MiniMax / Kimi / Qwen / GLM）
-- 附件全厂商化、蜂群模式、厂商切换器、模型过滤与模型级能力裁剪
-- 统一错误解析与本地化提示
-- Markdown 下载体验（另存为 / 回退下载 / 结果提示）
-- README 产品介绍、界面截图、GitHub Topics 与 Release 流程
-
-设计原则仍是「能不改就不改」——上游的 SSE 解析、会话存储、消息分支逻辑基本未动，改动集中在协议适配、配置层与新增功能模块。
-
-| 项 | 值 |
+| 项 | 当前值 |
 | --- | --- |
 | 仓库位置 | `F:/Automation/Light_Seek` |
 | GitHub | `https://github.com/haorantang1999/Light_Seek` |
-| 默认 / 当前分支 | `light_seek-dev` |
-| 技术栈 | React 18 + TypeScript + zustand + rspack；Tauri v2 + Rust |
+| 默认 / 当前分支 | `light_seek-dev`（跟踪 `origin/light_seek-dev`） |
+| 技术栈 | React 18 + TypeScript 7 + Zustand 4 + Rspack 2；Tauri v2（2.13）+ Rust（edition 2024） |
 | 许可证 | MIT（保留上游 `Copyright (c) 2026 DeepSeek`） |
-| 当前版本 | 0.1.4 |
-| 发布 | GitHub Release `v0.1.4`（含 exe / NSIS / MSI 附件） |
+| 当前版本 | `0.2.0`（`package.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml`） |
+| 数据基线 | IndexedDB `chat-demo`（`DB_VERSION = 12`，含 `marginThreads` / `searchEntries` / `marginThreadsStaging`），历史归档 ZIP `export_format_version = 4`（向下兼容 v1–v3） |
+| 自动化验证 | 零依赖 `node --test` 84 项 + Rust `cargo test` 2 项 + 附件准入 510 状态穷尽模型检验（`verify/attachment-policy.check.mjs`） |
 
-## 二、当前功能
+## 二、当前功能一览
 
-| 功能 | 状态 |
+| 模块 | 状态与说明 |
 | --- | --- |
-| Tauri 桌面外壳 | 完成 |
-| 品牌替换（Light_Seek） | 完成 |
-| 五家厂商接入（DeepSeek / MiniMax / Kimi / Qwen / GLM） | 完成；输入框内下拉可直接切换厂商与模型 |
-| 模型选择 + 思考强度（低/中/高/最高） | 完成，聊天框内 |
-| 一键获取模型 | 完成；拉取时过滤非对话模型（语音 / 图像 / 向量 / 重排 / OCR / 机器翻译） |
-| 附件（全厂商） | 完成：DeepSeek 走 Files API，其余厂商走内联（图片 / PDF 转 base64、文本抽正文）；上限图片 5 MB / PDF 10 MB / 文本 1 MB |
-| 蜂群模式 | 完成：同一个 prompt 分发给自选模型 → 卡片流式显示 → 主导模型汇总；运行状态按会话隔离；失败 / 停止保留卡片与已收到的内容 |
-| 一键下载 Markdown | 完成（单条 / 当前分支 / 整个会话）；优先另存为对话框，回退默认下载并提示，文件名取标题或时间戳 |
-| 主题色 7 套预设 | 完成 |
-| 提示词增强（隔离上下文的改写请求） | 完成，固定中等思考强度 |
-| API Key 按厂商独立存储 | 完成（明文 localStorage） |
-| 语音输入 / 朗读 | 仅 DeepSeek（专有 ASR/TTS 接口）；朗读固定使用 DeepSeek 的 Key，且只在 DeepSeek 回复上显示入口 |
-| 多会话 / 分支 / 历史导入导出 | 完成（上游能力保留） |
-| 统一错误解析与友好提示 | 完成：兼容 OpenAI / Anthropic / DashScope / 纯文本 / HTML 错误体 |
-| README 与截图 | 完成：`docs/screenshots/` 下 4 张产品截图，中英文 README 同步 |
+| Tauri v2 桌面外壳与安全加固 | 完成；内置 Windows 系统代理继承（`apply_system_proxy`）、`dragDropEnabled: false`、Windows 凭据管理器加密存储 API Key（`keyring` + 自动迁移 + 固定 12 位掩码）、Rust 侧 `fetch_public_url`（SSRF + DNS 二次校验 + 重定向逐跳校验）、收紧 `tauri.conf.json` CSP 与 `capabilities/default.json` 6 厂商域名白名单 |
+| 全局快捷键悬浮快问 | 完成；`tauri-plugin-global-shortcut`（默认 `Alt+Space`，设置页支持录制与切换快问默认模型），无边框置顶 `quick-ask` 小窗（`?mode=quick-ask`）、手动确认剪贴板胶囊、流式快答与一键转入主窗口新建会话 |
+| 六家厂商接入 | DeepSeek / MiniMax / Kimi / Qwen / GLM + **OpenCode Go (Beta)** 实验性 BYOK；聊天框内可直接切换厂商、模型、思考强度与 `/slash` 对话透镜（含 `/concise` `/devil` `/review` `/bilingual` 及自定义透镜）；支持 Qwen 桌面端可选走 Rust HTTP 通道 |
+| OpenCode Go 多协议 | 无硬编码易过期预置；`/v1/usage` 校验 Key（403/404 回退实时 `/v1/models`）；保存 Key 或切换厂商时自动拉取目录；支持全部 **32 个对话模型**，按模型元数据自动路由 4 条协议（OpenAI Chat Completions / Anthropic Messages / OpenAI Responses / Google Gemini `generateContent`），剔除 5 个 decision + 3 个 embedding 非对话模型 |
+| 阅读流、旁注追问与引用托盘 | 完成；助手文本划词浮动工具条、独立隔离的页边旁注线程（`MarginThread`，默认降一档思考，主线零污染）与「并入主线」、跨消息多片段引用托盘（上限 8 条，打通划词与代码块点击/Shift+点击行号引用）、长回复智能浮动大纲（TOC / 刻度轨） |
+| 蜂群 v2、分支 Diff 与并排竞技场 | 完成；蜂群 `swarmSnapshot` 随汇总消息落库、成员一键「扶正为分支」（精准保留原 `providerId`/`model`）、可选第二轮匿名交叉质询（`方案 A/B/C` 去标识化，单成员成功自动降级跳过）、兄弟分支词级/行级 Diff 弹窗、2–3 栏带完整历史的并排盲测竞技场（Arena） |
+| 全分支本地秒搜（`Ctrl+K`） | 完成；`searchEntries` 增量索引与启动空闲惰性回填（每批 10 会话），支持中文双字+英文词检索与过滤器（厂商/含代码/时间范围），命中隐藏分支时自动逐层回溯激活祖先路径并高亮定位 |
+| 只读微渲染沙盒与增强 Markdown | 完成；统一右侧抽屉 `RightUtilityDrawer`（来源/旁注/沙盒预览三合一），`<iframe sandbox="allow-scripts" referrerpolicy="no-referrer">` 无同源权限 HTML/SVG 预览（默认零外网，可选显式放行静态 HTTPS CDN）、小尺寸 SVG 气泡内联渲染与 SVG/PNG 导出、GFM 表格复制 TSV / 导出带 UTF-8 BOM 的 CSV / 复制 Markdown、代码块行号与 `diff` 复制纯净变更后代码 |
+| 附件、PDF 与 URL 预抓取 | DeepSeek 走 Files API；其余厂商走内联（图片 4096px 压缩转 base64、文本抽正文）；不支持原生 PDF 的通道/模型由 `pdfjs-dist` 在客户端自动抽取文本；全厂商发送前本地统一拦截不支持视觉的图片/原生 PDF；桌面端公网 URL 预抓取走 Rust `fetch_public_url` 安全校验 |
+| 自动标题、导出与语音 | DeepSeek 走服务端流式 `title`，非 DeepSeek / 蜂群 / Arena / 快问转入均支持回退标题；Markdown 导出支持勾选附带蜂群成员原始回答与旁注记录（`<details>`）；历史归档 ZIP v4（兼容 v1–v3，暂存+单事务原子替换）；语音仅 DeepSeek；中英文 + 明暗 + 7 套主题色 |
 
 ## 三、环境与构建
 
 ### 前置依赖
 
-Node.js 22.12+、pnpm、Rust 1.92+、Windows 上的 MSVC 生成工具（VS BuildTools 2019 + Windows SDK 10.0.19041 即可）。
+Node.js 22.12+、Rust 1.92+、Windows MSVC 生成工具（VS BuildTools + Windows SDK）。
 
-### 本机 PATH 注意事项（这台机器的硬规则）
+### 本机 PATH 硬规则
 
-`pnpm` **没有安装**，`cargo`、`git`、`gh` 不在默认 PATH。已验证的路径：
+本机**未安装 `pnpm`**，`cargo`、`git`、`gh` 不在默认 PATH。已验证路径：
 
 - Node：`C:\Program Files\nodejs`
-- cargo / rustc：`D:\Rust\cargo\bin`（当前 cargo 1.100.1 / rustc 1.100.1）
+- cargo / rustc：`D:\Rust\cargo\bin`
 - git：`F:\Tools\Git\cmd`
 - gh：`F:\Tools\gh\bin`
 
-PowerShell 下每条命令前设置 PATH，例如：
+PowerShell 会话中先补 PATH，再直接调用 `node_modules\.bin\` 下的可执行文件：
 
 ```powershell
 $env:PATH = "D:\Rust\cargo\bin;C:\Program Files\nodejs;F:\Tools\Git\cmd;F:\Tools\gh\bin;" + $env:PATH
 ```
 
-因为 pnpm 不可用，构建/检查直接调用 `node_modules\.bin\` 下的可执行文件（与 package.json 脚本等价）：
+### 常用命令对照
 
-```powershell
-.\.node_modules\.bin\tsc.cmd -p tsconfig.json
-.\.node_modules\.bin\oxlint.cmd src rspack.config.ts
-$env:NODE_ENV = "production"
-.\.node_modules\.bin\rspack.cmd build -c rspack.config.ts
-.\.node_modules\.bin\tauri.cmd build
-```
-
-### 常用命令
-
-| 命令（有 pnpm 时） | PowerShell 等价 | 用途 |
+| `package.json` 脚本 | 本机 PowerShell 等价命令 | 用途 |
 | --- | --- | --- |
-| `pnpm install` | 无（本机未装 pnpm） | 安装依赖 |
-| `pnpm type` | `node_modules\.bin\tsc.cmd -p tsconfig.json` | TypeScript 类型检查 |
-| `pnpm lint` | `node_modules\.bin\oxlint.cmd src rspack.config.ts` | oxlint 检查 |
-| `pnpm build` | 设 `NODE_ENV=production` 后 `rspack.cmd build -c rspack.config.ts` | 构建前端到 `dist/` |
-| `pnpm tauri:dev` | `node_modules\.bin\tauri.cmd dev` | 启动桌面窗口（自动拉起 rspack dev server，端口 8090） |
-| `pnpm tauri:build` | 先 `rspack build`，再 `tauri.cmd build` | 先构建前端，再产出 exe 与安装包 |
+| `pnpm type` | `.\node_modules\.bin\tsc.cmd -p tsconfig.json` | TypeScript 类型检查 |
+| `pnpm lint` | `.\node_modules\.bin\oxlint.cmd src rspack.config.ts` | oxlint 静态检查 |
+| `pnpm test` | `node --import ./tests/ts-loader.mjs --test tests/*.test.ts` | 84 项零依赖单测与属性/流程测试 |
+| — | `Push-Location src-tauri; cargo test; Pop-Location` | Rust 侧 SSRF/DNS 单元测试 |
+| — | `node --import ./tests/ts-loader.mjs verify/attachment-policy.check.mjs` | 附件准入 510 状态穷尽模型检验 |
+| `pnpm build` | `$env:NODE_ENV="production"; .\node_modules\.bin\rspack.cmd build -c rspack.config.ts` | 生产构建前端到 `dist/` |
+| `pnpm tauri:dev` | `.\node_modules\.bin\tauri.cmd dev` | 启动桌面开发窗口（端口 8090） |
+| `pnpm tauri:build` | 先清 `dist/` 并 `rspack build`，再 `.\node_modules\.bin\tauri.cmd build` | 构建 `Light_Seek.exe` 与 MSI/NSIS 安装包 |
 
-### 产物路径（当前 0.1.4）
+### 产物路径（当前 `0.2.0`）
 
-- `src-tauri/target/release/Light_Seek.exe`（约 15.8 MiB）
-- `src-tauri/target/release/bundle/nsis/Light_Seek_0.1.4_x64-setup.exe`（约 5.2 MiB）
-- `src-tauri/target/release/bundle/msi/Light_Seek_0.1.4_x64_en-US.msi`（约 6.7 MiB）
+- 主程序：`src-tauri/target/release/Light_Seek.exe`（约 16.7 MiB；桌面快捷方式 `Light_Seek.lnk` 直接指向该文件）
+- NSIS 安装包：`src-tauri/target/release/bundle/nsis/Light_Seek_0.2.0_x64-setup.exe`（约 5.78 MiB）
+- MSI 安装包：`src-tauri/target/release/bundle/msi/Light_Seek_0.2.0_x64_en-US.msi`（约 7.36 MiB）
 
-### 构建时容易踩的坑
+### 构建踩坑点
 
-1. **构建前先关闭正在运行的 Light_Seek**：`target/release/Light_Seek.exe` 被占用会导致链接或替换失败；用 `Get-Process -Name Light_Seek` 确认。
-2. **先手动删掉 `dist/` 再构建**：AI 编码工具注入的 safe-delete 守卫可能拦截 rspack 的 `output.clean`；PowerShell 用 `Remove-Item -Recurse -Force dist`。
-3. **不要在静态服务器占用 `dist/` 时执行构建**，`output.clean` 删不掉被占用的文件。
-4. **`tauri-plugin-http` 的 Cargo 版本与 npm 版本必须对齐**（当前均为 `2.10.0`）；改 Cargo 版本后要 `cargo update -p tauri-plugin-http --precise <版本>`。
-5. **cargo 代理配置在 `src-tauri/.cargo/config.toml`**（含本机地址，已被 gitignore）；换机器需重新配置。
-6. **`tauri.conf.json` 没有 `beforeBuildCommand`**：`pnpm tauri:build` 本身是 `pnpm build && tauri build`，不要重复添加。
-7. **exe 内嵌的是构建时的 `dist/`**：只改前端源码不重新执行 `tauri build`，桌面应用不会生效。
+1. **构建前先关闭正在运行的 `Light_Seek.exe`**：进程占用会导致链接或替换失败，先用 `Get-Process -Name Light_Seek` 确认。
+2. **先手动删掉 `dist/` 再构建**：`Remove-Item -Recurse -Force dist`，避免 rspack `output.clean` 被外部守卫或静态服务占用拦截。
+3. **`tauri-plugin-http` 版本对齐**：`package.json` 与 `src-tauri/Cargo.toml` 必须保持一致（当前均为 `2.10.0`）。
+4. **`tauri.conf.json` 无 `beforeBuildCommand`**：必须先执行 `rspack build` 再执行 `tauri build`；只改前端不重打包，exe 不会生效。
+5. **cargo 代理配置在 `src-tauri/.cargo/config.toml`**（已 gitignore，换机需自配）。
+6. **不要把 `dragDropEnabled` 改回 `true`**：Tauri 原生文件拖拽会截断 DOM `drop` 事件导致输入框拖拽上传失效，现配置为 `false`（[tauri.conf.json](./src-tauri/tauri.conf.json)）。
 
-### 版本号位置
+### 版本号同步位置
 
-改版本时需要同步：
+升级版本时同步三处，产物名随版本变化：
 
-- `package.json` 的 `version`
-- `src-tauri/tauri.conf.json` 的 `version`
-- `src-tauri/Cargo.toml` 的 `version`（必要时同步 Cargo.lock，重新构建会自动更新）
+- `package.json` → `version`
+- `src-tauri/tauri.conf.json` → `version`
+- `src-tauri/Cargo.toml` → `version`（`Cargo.lock` 在下次构建自动更新）
 
-产物文件名与 Release 资产名也会随版本变化。
+## 四、架构总览（三接缝架构）
 
-## 四、架构总览
+项目已完成协议适配、内部事件、会话编排三道接缝重构。依赖方向严格单向：
 
-### 请求的两条通道
-
-这是本项目最关键的架构决策。实测五家厂商的 CORS 后分成两类：
-
-```
-                    ┌─ Anthropic 兼容端点 ──┐
-DeepSeek ──────────┤                       ├──► Rust 侧（tauri-plugin-http）──► 厂商 API
-MiniMax ───────────┤   {apiOrigin}/anthropic/v1/messages
-Kimi ──────────────┤                       │
-GLM ───────────────┘   （GLM 预检不返回 ACAO，浏览器必拦）
-
-Qwen ──── OpenAI 兼容端点 ──► 浏览器直连 ──► 厂商 API
-          {openai.base}/chat/completions
-          （返回 access-control-allow-origin: *）
+```text
+components/*
+   └─► services/chat/store.ts (兼容 facade)
+          └─► services/chat/runtime/* (state / requestPrep / streamRunner / swarmRunner / sessionPersistence / titleService)
+                 └─► services/chat/{reply,types} (中性事件合并与上下文构造)
+                        └─► services/api/{client,events} (薄 facade + ChatEvent 翻译)
+                               └─► services/api/adapters/* (anthropic / openai-compatible / openai-responses / gemini / opencode-go / http)
+                                      └─► 厂商 HTTP (Rust tauri-plugin-http 或 浏览器直连)
 ```
 
-- **Rust 侧通道**：请求不受浏览器 CORS 约束。`src-tauri/capabilities/default.json` 里配了域名白名单；**新增厂商走这条通道时必须同时加域名**，否则插件拒绝请求。当前白名单覆盖 DeepSeek / MiniMax（cn + io）/ Kimi（cn + ai）/ GLM（bigmodel + z.ai）。
-- **浏览器直连通道**：仅 Qwen。OpenAI 协议在 `client.ts` 内部翻译成 Anthropic 事件，**上层 `store.ts` / `reply.ts` 的事件消费逻辑零改动**。
+### 分层红线
 
-### 协议适配层（`src/services/api/client.ts`）
+- **禁止反向依赖**：`types/common.ts` 零内部依赖用于打破类型环；`adapters/*` 与 `runtime/*` 不得导入 `components/*`；`reply.ts` 不得导入 `client.ts`；UI 不得绕过 facade 直接调用具体 adapter。
+- **禁止厂商特判上浮**：`providerId === ...` 与协议细节留在 `config/providers.ts` 与 `adapters/*`；UI 与 `runtime/*` 统一读取 `ModelSpec` 能力。
+- **禁止泄漏厂商私有头**：`x-opencode-session` 与自定义 `User-Agent` 仅在声明 `requiresSession: true` 的 `opencode-go` adapter 中发送，绝不泄漏到其他厂商。
 
-| 差异 | 处理 |
+### 接缝 1：协议适配层（`src/services/api/adapters/*` + `src/config/providers.ts`）
+
+#### HTTP 通道与代理
+
+- **Rust 侧通道（`rustFetch` / `tauri-plugin-http`）**：DeepSeek、MiniMax、Kimi、GLM、OpenCode Go 均走 Rust 侧绕开 CORS 预检与浏览器 UA 限制；`src-tauri/src/lib.rs` 的 `apply_system_proxy()` 在插件初始化前读取 Windows 注册表系统代理写入 `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY`。
+- **浏览器直连通道（`webFetch`）**：默认仅 Qwen（`/compatible-mode/v1` 返回 `Access-Control-Allow-Origin: *`）；桌面端在设置页提供「Qwen 走桌面端 Rust 通道」开关（`qwenRustChannel`），开启后统一改由 `tauri-plugin-http` 转发，免受浏览器 CORS/连接限制。
+- **Tauri HTTP 权限与公网 URL 预抓取**：`src-tauri/capabilities/default.json` 已从通配符收紧为 6 家官方厂商域名白名单（`api.deepseek.com`、`api.minimax.cn`、`api.moonshot.cn`、`dashscope.aliyuncs.com`、`open.bigmodel.cn`、`opencode.ai`）；非 DeepSeek 的公网 URL 正文预抓取在桌面端统一下沉至 Rust 自定义命令 `fetch_public_url`（`src-tauri/src/url_fetch.rs`），执行静态 SSRF + DNS 解析 IP 二次校验 + `resolve_to_addrs` 防 DNS Rebinding + 手动重定向逐跳复验 + 8s 超时 + 512 KB 体积截断。
+
+#### 适配器与路由矩阵
+
+| 文件 | 职责 |
 | --- | --- |
-| DeepSeek 专有字段（`safety_check` / `title` / `latest_reminder` / `deepseek_*` 工具） | 非 DeepSeek 厂商剔除，`latest_reminder` 并入 system |
-| `max_tokens`（部分厂商必填） | 按 provider 下发 |
-| effort 字段名 | `output_config.effort`（多数）或 `reasoning_effort`（GLM） |
-| 强制思考模型（MiniMax M4、GLM 5.4/5.3、Kimi K3） | 隐藏思考开关，不下发 `disabled` |
-| 空 `system` | 不下发（蜂群成员不带 system prompt） |
-| API Key 校验 | 用最小 messages 请求（Qwen 无 `/v1/models`） |
-| Qwen OpenAI 通道的思考控制 | 仅对 **qwen3 及以上**模型下发 `enable_thinking`；关闭思考时显式 `enable_thinking: false`；开启时附带 `thinking_budget`；旧 qwen / 托管第三方模型不下发 |
-| 非流式补全响应校验 | `completeOnce` 在缺少 `choices` / `content` 时抛协议错误，不把空结果当成功 |
+| `adapters/types.ts` | `ProviderAdapter`、`RequestContext`、`ModelSpec`、`UsageSnapshot` 统一契约 |
+| `adapters/http.ts` | `rustFetch`/`webFetch`、`sendRequest`、`verifyEndpoint`、`ApiError`、多形态错误体解析与 `ERROR_TEXT_PATTERNS` 本地化 |
+| `adapters/anthropic.ts` | DeepSeek / MiniMax / Kimi / GLM 公共 Anthropic Messages 适配；处理 DeepSeek 扩展字段、MiniMax `web_search_20250305` 分片 JSON 拼装、GLM `reasoning_effort` |
+| `adapters/openai-compatible.ts` | OpenAI Chat Completions 适配（Qwen 思考/搜索方言 + 标准方言，支持 `reasoning_content` / `reasoning` / `reasoning_details` 解析） |
+| `adapters/openai-responses.ts` | OpenAI Responses API 适配（`/openai/v1/responses` 流式与单次请求、图片/PDF `input_file`、`reasoning.effort` 档位映射与 GPT 思考摘要） |
+| `adapters/gemini.ts` | Google Gemini API 适配（`/google/v1beta/models/{model}:streamGenerateContent?alt=sse` 与 `:generateContent`、图片/PDF `inlineData`、`thinkingConfig` 思考与正文分离） |
+| `adapters/opencode-go.ts` | OpenCode Go 实验性 BYOK 多协议路由适配器（见下方专项说明） |
+| `adapters/index.ts` | 适配器工厂单例缓存、`buildRequestContext`、持久化模型元数据回调注册 `setSavedModelResolver` |
 
-### 错误处理（2026-12-15 新增）
+#### OpenCode Go (Beta) 专项说明
 
-- `ApiError` 增加可选的 `localMessage`：保留服务端原文（`message`）的同时，可附带本地化的可读说明。
-- `readErrorResponse` / `readErrorText` 统一解析错误体：
-  - OpenAI / Anthropic：`{error: {message}}`、`{type: 'error', ...}`
-  - DashScope：`{code, message, request_id}`（真实报错见「product is not activated」）
-  - 常见字段：`msg` / `detail` / `error_description` / `error_msg`，支持 `{data:{...}}` 等再包一层
-  - 纯文本与 HTML 错误页：剥离标签并截断到 600 字符
-- 可读错误映射（`client.ts` 的 `ERROR_TEXT_PATTERNS`）：
-  - 模型未开通 → `replyModelNotActivated`
-  - 模型不存在 → `replyModelNotFound`
-  - 上下文超长 → `replyContextTooLong`
-  - 超时 → `replyTimeout`
-  - 其余无文案时给 `replyRequestFailed` / `replyUnexpectedResponse`
-- `services/chat/describe.ts` 的 `describeReplyError()` 供主对话回复与蜂群成员卡片共用，避免两处文案不一致。
+- **无硬编码预置**：`providers.ts` 中 `opencode-go` 的 `models: []`、`defaultModel: ''`，彻底避免模型轮换导致预置失效。所有模型从公开端点 `GET https://opencode.ai/inference/go/v1/models` 动态拉取并持久化到 `chat-demo:fetched-models`（保留 `label` / `recommendedApi` / `thinking` / `thinkingApi` / `effortValues` / `inputModalities`）。
+- **API Key 校验与自动同步**：`verify()` 优先调用 `GET /inference/go/v1/usage`（零推理消耗、不依赖具体模型名）；`401`/网络错误直接失败；仅在 `403/404`（如缺少 `Usage:Read` 权限的受限 Key）时实时拉取 `/v1/models` 并挑选付费标准模型做兜底校验。Key 保存成功或首次切到无缓存的动态厂商时，`syncDynamicModels()` 自动去重拉取模型列表。
+- **4 协议路由与目录过滤**：从 40 个官方目录项中保留全部 **32 个 `type === 'chat'` 对话模型**（剔除 5 个 `decision` 与 3 个 `embedding`），按 `item.api` 与 `recommended_api` 自动路由至 `openai`（20 个）、`anthropic`（6 个）、`responses`（5 个）、`gemini`（1 个），并将 `featured` 模型置前。
+- **Anthropic 思考协议分流（`buildOpenCodeAnthropicBody`）**：
+  - `adaptive` 模型（如 `claude-haiku-5-5`）：开启思考发 `thinking: { type: "adaptive" }` + `output_config: { effort }`；关闭思考仅发 `thinking: { type: "disabled" }` 且不发 `output_config.effort`。
+  - `budget` 模型（如 `qwen4-max`、`qwen3.8-*`、`qwen3.7-plus`、`minimax-m3`）：开启思考发 `thinking: { type: "enabled", budget_tokens }`（`1024 / 4096 / 8192 / 16384`，严格 `< max_tokens`），不附带可能冲突的 `output_config.effort`。
+- **会话与隐私隔离**：仅 `opencode-go` 携带 `Authorization: Bearer`、`User-Agent: LightSeek/<version>` 与按会话稳定的 `x-opencode-session`；`/v1/models` 与 `/v1/usage` 不带 `x-opencode-session`。
 
-### 模型级能力裁剪
+### 接缝 2：中性事件流（`src/services/api/events.ts` + `src/services/chat/reply.ts`）
 
-有些参数不是所有模型都支持，无差别下发会被服务端直接拒绝。现有裁剪：
+- `client.ts` 暴露 `streamChatEvents()`，经 `legacyEventToChatEvent()` 将所有适配器产出的流式事件统一转为协议无关的 `ChatEvent`（`start` / `text_start` / `text_delta` / `thinking_start` / `thinking_delta` / `signature_delta` / `citation` / `search_use` / `search_result` / `fetch_result` / `client_tool_use` / `stop`）。
+- `reply.ts` 的 `applyChatEvent()` 消费 `ChatEvent` 更新 `AssistantMessage.blocks`。
+- DeepSeek 官方身份 `SYSTEM_PROMPT` 仅在 `providerId === 'deepseek'` 时下发，避免非 DeepSeek 厂商收到错误身份声明。
 
-| 能力 | 判定 | 位置 |
-| --- | --- | --- |
-| DeepSeek 服务端工具 + 标题生成 | `ModelConfig.serverTools`；`deepseek-v4-pro` 标为 `false` | `providers.ts` → `modelSupportsServerTools()` → `client.ts` `toWireBody` |
-| Qwen 通道的思考控制 | `supportsThinkingControl()`：正则 `/^qwen(\d+(?:\.\d+)?)/` 且数字 ≥ 3；`thinking_budget` 仅开启思考时下发 | `client.ts` |
-| 图片 / PDF 输入 | `ModelConfig.vision`；**预设模型的能力值目前都没填**，缺省按支持处理 | `settings.ts` `modelSupportsVision()` |
+### 接缝 3：会话运行时（`src/services/chat/store.ts` + `runtime/*`）
 
-「一键获取模型」的过滤在 `providers.ts` 的 `isChatModel()`：按 id 关键词剔除 `asr/tts/s2s/speech/audio/voice/realtime/livetranslate/embedding/embed/rerank/image/img/video/ocr` 与机器翻译（边界正则），保留 `vl` / `omni` 等视觉对话模型。
+`store.ts` 保留全部对外导出作为兼容 facade（并新增 `promoteSwarmMemberToBranch`、`activateSessionBranchPath`、`setSessionLens`、`sendArenaMessage`、`handoffQuickAskToSession`），实际运行逻辑拆在 `src/services/chat/runtime/`：
 
-### 附件的两条路径
-
-| 厂商 | 路径 |
+| 模块 | 职责 |
 | --- | --- |
-| DeepSeek（`files: true`） | Files API：先上传拿 `file_id`，请求里引用 |
-| 其余四家 | 内联：图片与 PDF 转 base64 内容块（图片复用 4096px 长边压缩），文本文件抽正文作为文本块 |
+| `runtime/state.ts` | `useChatStore`、`runtimeState`、`currentModel`（经 `defaultModelFor` 兼容动态厂商）、`createReply`、缓存 LRU 淘汰（上限 5）、中断回复收尾 |
+| `runtime/requestPrep.ts` | 附件准入单一真源（`shouldExtractPdfText` / `fileNeedsVision` / `fileAllowedForModel`）、DeepSeek 身份严格隔离的系统提示拼装 `composeSystemPrompt`、引用托盘前缀 `applyQuotesToUserMessage`、主线零污染构造 `buildMainBranchRequestMessages`、旁注隔离构造 `buildMarginRequestMessages`、Files API 补传与内联 PDF 抽正文 |
+| `runtime/streamRunner.ts` | 单会话流式消费（`requestAnimationFrame` 节流刷新）、非 DeepSeek URL 预抓取注入、错误收尾与回退标题触发 |
+| `runtime/swarmRunner.ts` | 蜂群 v2 状态机：并发初稿 → 可选第二轮匿名交叉质询（`方案 A/B/C`，`<2` 成功自动跳过）→ 主导汇总并将完整 `swarmSnapshot` 写回汇总消息落盘 |
+| `runtime/arenaRunner.ts` | 2–3 栏并排盲测竞技场并发运行器（完整下发多轮历史、共享附件/URL 预抓取缓存、单栏中止/报错互不影响、`pickArenaWinner` 揭晓并锁定胜出分支） |
+| `runtime/marginRunner.ts` | 划词页边旁注追问独立流式运行器（默认降一档思考，仅写 `marginThreads` 表不碰主树）与一键「并入主线」`mergeMarginThreadToMain` |
+| `runtime/sessionPersistence.ts` | 会话加载去重、防覆盖竞态持久化、会话落盘后触发 `indexSessionIncremental` 增量更新本地检索索引、`historyEpoch` 防导入/删除串写 |
+| `runtime/titleService.ts` | 流式标题写入、`cleanGeneratedTitle`（幂等清理引号/标点/截断 40 字符）与非 DeepSeek 隔离上下文回退标题 |
 
-切换厂商或模型后，发送前会再校验一次类型 / 体积 / 视觉能力。Qwen 走 OpenAI 通道，内联图片转成 `image_url` data URL，**PDF 在该通道会被丢弃**。
+### 必须守住的行为不变量
 
-### 蜂群模式（2026-12-15 当前实现）
+1. **会话并发与归属**：每会话同时最多一个流；`AssistantMessage.providerId` 决定续写/重生成/重传的厂商、Key 与附件策略，禁止回退到当前选中厂商。
+2. **附件准入一致性**：UI 添加文件、发送前校验与蜂群每成员准备共用 `fileAllowedForModel()`，禁止绕过或按厂商错误共享不同视觉能力的准备缓存。
+3. **蜂群与旁注隔离不变量**：蜂群成员不带会话历史与 DeepSeek `SYSTEM_PROMPT`，运行态与阵容弹窗按会话隔离，汇总完成后将成员原始结果与交叉质询清单以只读 `swarmSnapshot` 落库（支持一键扶正为真实 `providerId`/`model` 的兄弟分支）；页边旁注线程在未显式点击「并入主线」前，严格不得进入主分支下一轮请求体。
+4. **标题与透镜身份隔离**：手动重命名取消自动标题；回退标题失败静默忽略；`composeSystemPrompt` 确保 `SYSTEM_PROMPT` 仅发给 `deepseek`，对话透镜 `instructionPatch` 作为独立段落拼装，绝不将 DeepSeek 身份注入其他厂商。
+5. **数据契约向后兼容**：
+   - localStorage `chat-demo:*` 全部既有键名不可改；桌面端启动由 `src/services/keyring.ts` 自动将旧版 `chat-demo:api-keys` / `chat-demo:api-key` 迁移至 Windows 凭据管理器并回读校验，仅全部成功才清除明文，失败时保留原配置并提示。
+   - IndexedDB 库名 `chat-demo`（`DB_VERSION = 12`）在既有 5 个 store 基础上以非破坏升级新增 `marginThreads`（`by_session` / `by_host_msg`）、`searchEntries`（`by_session` / `by_updated`）与 `marginThreadsStaging`；删除会话级联清理关联旁注与索引；导入坚持「暂存 → 单事务原子替换（含 `marginThreads`）」。
+   - 历史归档 ZIP `EXPORT_FORMAT_VERSION = 4`（支持 `margin_threads.json` 与 `swarm_snapshot`/`quotes`/`active_lens_id`/Arena 字段，并在导出时通过 `idMap` 自动重映射旁注 `hostMessageId`），导入端完全兼容 v1–v4。
+6. **隐私与安全**：Key（桌面端存 Windows 凭据管理器，固定 12 位掩码永不回传长度）、sessionId、UA 不进日志与导出；只读 HTML/SVG 预览 `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer">` 严禁 `allow-same-origin`；真实 Key 与 `.workbuddy/` 不进仓库。
 
-定义：**同一个 prompt 发给 N 个自选模型，各自完整回答，再由主导模型汇总整理**。成员是「模型」不是「角色」。
+## 五、常见开发任务 SOP
 
-```
-点发送（蜂群开关或 /swarm 前缀）
-   └─ 阵容弹窗：成员行（厂商 + 模型，2–6 个）+ 主导模型（厂商 + 模型）→ 记住选择
-        └─ runSwarm()：成员并行流式 → 只写卡片（useSwarmRuns），不写入会话
-             └─ 主导模型 completeOnce 汇总 → 写入唯一那条助手回复 → 卡片面板关闭
-```
+### 加一家新厂商 / 新协议
 
-要点：
+1. 先实测 CORS 预检（`OPTIONS` 无 `Access-Control-Allow-Origin` 则走 Rust 通道）与鉴权端点。
+2. 在 `src/config/providers.ts` 的 `PROVIDERS` 追加配置（固定模型填 `models`/`defaultModel`，动态目录可设 `models: []`、`defaultModel: ''`、`modelsUrl`、`publicModels`）。
+3. 复用 `anthropic` / `openai-compatible` / `openai-responses` / `gemini` 之一，或新增 `ProviderAdapter` 并在 `adapters/index.ts` 注册。
+4. 在 `adapters/http.ts` 补错误正则，在 `src/i18n/zh.ts` 与 `en.ts` 成对补文案。
+5. 在 `tests/adapters.test.ts` 与 `tests/properties.test.ts` 补测试，跑全量静态检查、单测与穷尽模型检查。
 
-- 成员**只看这条 prompt**，不带会话上下文、不带 system prompt；强制思考模型无法关闭思考，成员使用最低思考档位。
-- 每个成员用**自己厂商的 API Key 与端点**（`streamMessage(..., providerId)`）。
-- 附件按厂商准备并缓存 Promise：同一厂商的多个成员并发进入时不会重复上传 / 重复读附件；Files API 只对当前厂商可用，其它厂商一律内联。
-- 成员失败只把该卡片标为失败；全部失败则回复报错（`swarmAllFailed`）。
-- 成员结果**不写入会话、不导出**；卡片只存在于运行期间。
-- 卡片面板是**浮在输入框上方的浮层**（绝对定位），不参与文档流，不会挤压消息区；高度内容自适应（上限 `min(42vh, 420px)`），短卡片不会留出大片空白。
-- 运行状态**按会话隔离**（`swarmState.ts` 的 `useSwarmRuns`，key 为会话 id）；阵容弹窗记录所属输入框（`swarmKeyOf`），切换会话自动关闭；删除会话时清理其 run；`runSwarm` 收尾不再关闭其他会话的卡片。
-- 卡片状态：`pending / streaming / done / error / stopped`；面板状态：`idle / running / aggregating / done / failed / stopped`。
-- 汇总成功才关闭卡片；汇总失败或用户停止时**保留卡片**，可回看与逐卡复制成员回答。
-- 汇总为空按错误处理（`swarmSummaryEmpty`）；汇总输入会标注未完整回答的成员（`answer.incomplete`）。
-- 成员卡片会通过 `getReplyThinking()` 显示「思考中」与推理内容（强制思考模型会先输出 thinking）；Qwen 的 OpenAI 通道对 qwen3+ 显式下发 `enable_thinking`。
-- `AssistantMessage` 记录 `providerId`；续写 / 重传按回复自己的厂商选 Key / 端点 / 附件路径。
-- 阵容弹窗打开时会校验记住的厂商与模型：已下线或不在列表里的回落到该厂商默认模型。
-- 思考与搜索按**当前模型**而非提供方整家判断：`modelThinkingMode()`（toggle / forced / none）与
-  `modelSupportsSearch()`；强制思考模型 UI 显示为已开启且不可关闭，请求不下发 `thinking`
-- 内置联网搜索的三条通道：DeepSeek 服务端工具、Qwen `enable_search`、MiniMax `web_search_20250305`；
-  `parseEvent` 会把 Anthropic 标准 `web_search` / `web_search_tool_result` 规范化为内部搜索块
+### 改模型列表或模型能力
 
-相关文件：`services/chat/swarm.ts`（成员/阵容类型、汇总提示词）、`services/chat/swarmState.ts`（按会话的运行状态 + 弹窗开关）、`components/chatInput/SwarmRosterModal.tsx`（阵容弹窗）、`components/messages/SwarmCards.tsx`（卡片面板）、`store.ts` 的 `runSwarm`。
+- 固定五家厂商改 `src/config/providers.ts` 中对应 `models`（可标 `vision`、`inputModalities`、`thinking`、`serverTools`、`recommendedApi`）。
+- OpenCode Go 动态目录改 `src/services/api/adapters/opencode-go.ts` 的 `parseOpenCodeModels` 与协议路由。
 
-### 回复归属（厂商一致性）
+### 改附件 / PDF 策略
 
-- `AssistantMessage.providerId?: string`：记录生成该回复的厂商。
-- `streamReply` 用 `initial.providerId ?? 当前厂商` 读取 Key、请求端点、附件准备策略；**不要改回按当前厂商**，否则蜂群汇总回复或切换厂商后的续写会把别家模型 id 发给当前厂商。
-- `prepareRequest`：只有回复所属厂商就是当前厂商且支持 Files API 时才走 Files API，否则内联。
-- 朗读固定使用 `apiKeys.deepseek`，且 `AssistantMessage.tsx` 只在 DeepSeek 回复上显示朗读按钮。
-
-### Markdown 渲染与导出
-
-渲染链路：`Markdown.tsx` → `useThrottleMarkdownRender`（流式节流）→ `services/markdown/parse.ts`（mdast + GFM + math）→ `MarkdownAstRenderer.tsx`；`CodeBlock.tsx` 按需加载 Prism 语言包，`MermaidDiagram.tsx` 按主题渲染，`MathFormula.tsx` 使用 KaTeX。
-
-导出链路：`services/chat/exportMarkdown.ts`：
-
-- 单条回复：`downloadMessageMarkdown(text)` → 取正文首个 Markdown 标题作为默认文件名（没有标题时用时间戳），去掉 `[citation:N]`。
-- 当前分支 / 整个会话：`downloadSessionMarkdown(id, scope)`，文件名取会话标题。
-- 文件名清理 Windows 非法字符、控制字符并截断标题到 60 字符。
-- `utils/download.ts` 的 `downloadText`：
-  1. 优先 `window.showSaveFilePicker` 弹出「另存为」对话框，直接写入；
-  2. 不支持或不可用时回退到 Blob + `<a download>`（链接触发前挂载到文档，兼容更多 WebView）；
-  3. 返回 `'saved' | 'downloaded' | 'cancelled' | 'failed'`；
-  4. 用户取消不算失败。
-- UI 入口（`AssistantMessage.tsx` 与 `SessionItem.tsx`）根据结果提示 `markdownSaved` / `markdownDownloadStarted` / `exportMarkdownFailed`。
-
-### 系统代理继承
-
-Rust 侧 reqwest 默认只读环境变量，**不读 Windows 系统代理**；而浏览器原本遵循系统代理。
-`src-tauri/src/lib.rs` 的 `apply_system_proxy()` 在 `tauri_plugin_http::init()` **之前**读注册表
-（`HKCU\...\Internet Settings` 的 `ProxyEnable` / `ProxyServer` / `ProxyOverride`），写入
-`HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`。已显式配置过环境变量时不覆盖。
-
-不继承的后果：在开启 fake-ip 的代理环境下，国内接口（如 `api.minimax.cn`）会解析到保留地址段而连不上。
-
-## 五、常见开发任务
-
-### 加一家新厂商
-
-1. **先实测 CORS**（不要只信文档）：
-
-   ```bash
-   curl -s -i -X OPTIONS "{端点}" \
-     -H "Origin: http://tauri.localhost" \
-     -H "Access-Control-Request-Method: POST" \
-     -H "Access-Control-Request-Headers: authorization,content-type" | grep -iE "^HTTP/|^access-control"
-   ```
-
-   预检**没有** `Access-Control-Allow-Origin` → 必须走 Rust 侧。
-2. **再实测端点是否存在**：不带 Key 发请求，返回 401 说明路由存在，404 说明不存在。
-3. 在 `src/config/providers.ts` 的 `PROVIDERS` 追加一项。
-4. 走 Rust 侧的话，在 `src-tauri/capabilities/default.json` 的 `allow` 加域名。
-5. 构建并验证（见第六节）。
-
-### 加模型 / 改默认模型
-
-改 `src/config/providers.ts` 里对应 provider 的 `models` 数组与 `defaultModel`。
-用户也可以在设置页用「一键获取模型」拉取，结果存 `localStorage['chat-demo:fetched-models']`（只存 id，分组概念已删除）。
-
-### 给模型标能力
-
-在 `providers.ts` 对应 `ModelConfig` 上加 `vision: false`（不支持图片/PDF）或 `serverTools: false`（不支持 DeepSeek 服务端工具与标题）。
-**拉取到的模型不在预设表里，按支持处理**，所以遇到新报错时要在这里补标记。
+- 统一入口在 `src/services/chat/runtime/requestPrep.ts`（`shouldExtractPdfText` / `fileNeedsVision` / `fileAllowedForModel`）与 `src/services/pdfText.ts`、`src/services/attachments.ts`。
+- 改动后必须跑 `tests/pdfAttachments.test.ts` 与 `verify/attachment-policy.check.mjs`（510 状态全通）。
 
 ### 改蜂群
 
-- 成员数量上下限、汇总提示词与 `managerInput`：`services/chat/swarm.ts`
-- 按会话状态与弹窗开关：`services/chat/swarmState.ts`
-- 弹窗与卡片 UI：`components/chatInput/SwarmRosterModal.tsx`、`components/messages/SwarmCards.tsx`
-- 编排（并发、附件缓存、思考展示、失败保留、汇总、收尾）：`store.ts` 的 `runSwarm`
-- 错误提示文案：`i18n/zh.ts` 与 `en.ts`（键名成对）
-
-> 不要把蜂群状态再改回全局单例；也不要把 `runSwarm` 收尾的 `closeSwarmRun` 移到 finally（成功汇总才关闭，失败/停止要保留）。
-
-### 改错误提示
-
-先判断是否能复用 `utils` / `describeReplyError`；新增可读映射在 `client.ts` 的 `ERROR_TEXT_PATTERNS`，新增文案在 `i18n/zh.ts` 与 `en.ts` 成对添加。
-
-### 改 Markdown 导出 / 下载
-
-- 文件名与内容：`services/chat/exportMarkdown.ts`
-- 下载方式与结果类型：`utils/download.ts`
-- 调用入口：`AssistantMessage.tsx`（单条）与 `SessionItem.tsx`（会话菜单）
-- 改动后要验证「另存为」与回退下载两条路径。
+- 阵容与汇总提示词：`src/services/chat/swarm.ts`；会话隔离运行态：`src/services/chat/swarmState.ts`；执行编排：`src/services/chat/runtime/swarmRunner.ts`；UI：`SwarmRosterModal.tsx`、`SwarmCards.tsx`。
 
 ### 改主题色
 
-`src/app/theme.css` 末尾的 `[data-accent='xxx']` 规则块，每套覆盖 9 个品牌 alias 变量，中性色体系不动。
-新增预设需同时改 `src/services/settings.ts` 的 `ACCENTS` 与 `src/components/settings/SettingsDialog.tsx` 的 `accentOptions`。
+- 同步修改 `src/app/theme.css`（`[data-accent='...']`）、`src/services/settings.ts`（`ACCENTS`）、`src/components/settings/SettingsDialog.tsx`（`accentOptions`）与中英文 i18n。
 
-### 改协议层
+## 六、验证与测试方法
 
-只改 `src/services/api/client.ts`。**不要动 `src/services/chat/store.ts` 与 `reply.ts` 的事件消费逻辑**——
-它们只认 Anthropic 事件格式，OpenAI 通道的翻译已经在 client 内完成。
-
-### 更新 README 截图
-
-截图位于 `docs/screenshots/`（`chat.png`、`swarm-roster.png`、`swarm-cards.png`、`swarm-summary.png`），中英文 README 共用。
-生成方式：使用本地静态服务器提供 `dist/`，用无头 Chrome 打开，通过 CDP 拦截厂商请求并返回 mock 响应，走真实界面流程后截图；不要使用真实 API Key，也不要提交包含个人会话或 Key 的截图。生成后可运行脚本检查截图是否成功生成。
-
-## 六、验证方法
-
-项目**没有测试框架**，验证靠以下方式。
-
-### 1. 静态检查（每次改动必跑）
+### 1. 必跑检查（每次代码改动）
 
 ```powershell
-.\.node_modules\.bin\tsc.cmd -p tsconfig.json
-.\.node_modules\.bin\oxlint.cmd src rspack.config.ts
+.\node_modules\.bin\tsc.cmd -p tsconfig.json
+.\node_modules\.bin\oxlint.cmd src rspack.config.ts
+node --import ./tests/ts-loader.mjs --test tests/*.test.ts
+node --import ./tests/ts-loader.mjs verify/attachment-policy.check.mjs
 $env:NODE_ENV = "production"
-.\.node_modules\.bin\rspack.cmd build -c rspack.config.ts
+.\node_modules\.bin\rspack.cmd build -c rspack.config.ts
 ```
 
-**注意：三项全过不代表能跑。** 2026-12-14 的白屏就是 `ChatInput.tsx` 里选择器访问了尚未初始化的 `const`（TDZ），`tsc` 与 `oxlint` 都抓不到，只有运行时才炸。**界面改动必须实测。**
+现有自动化测试套件（前端 84 项 + Rust 2 项 + 510 状态穷尽检验）：
 
-### 2. 无头 Chrome + CDP + mock 厂商接口（推荐）
+| 测试文件 | 覆盖范围 |
+| --- | --- |
+| `tests/baseline.test.ts` | 5 家基础厂商配置、`isChatModel`、思考/搜索判定、事件与上下文基线 |
+| `tests/adapters.test.ts` | Anthropic/OpenAI/Responses/Gemini/OpenCode Go 请求体、头隔离、`/v1/usage` 校验与 403 回退、32 模型解析、Anthropic adaptive/budget 分流、流式与 `completeOnce`、web_search 分片拼装 |
+| `tests/events.test.ts` | `ChatEvent` 双向转换与 `applyChatEvent` 等价性 |
+| `tests/pdfAttachments.test.ts` | `pdfjs-dist` 文本提取、扫描件拦截、跨厂商 Files API 上传与内联路径 |
+| `tests/urlPrefetch.test.ts` | URL 提取、SSRF 防护（环回/私网/IPv6 映射/凭证）、GitHub/HTML 抓取与超时降级 |
+| `tests/runtime.test.ts` | 标题清理、中断收尾、会话缓存 LRU、`shouldExtractPdfText` |
+| `tests/runtime-flows.test.ts` | 非 DeepSeek/蜂群自动标题回退、蜂群跨模型视觉能力隔离 |
+| `tests/properties.test.ts` | 厂商×模型×附件能力矩阵、分支树随机不变量、归档往返、消息角色交替、标题幂等性、SSE 任意分块无关性、SSRF 守卫 |
+| `tests/swarm2-and-arena.test.ts` | 蜂群成员扶正分支与续写厂商路由、匿名交叉质询脱敏与单成员降级跳过、Arena 并发乱序/单栏中止/单栏报错属性测试与盲测胜出揭晓 |
+| `tests/margin-and-quotes.test.ts` | 旁注追问主线零污染不变量与并入主线、多片段引用托盘上限与序列化、ZIP v4 往返一致性（含 ID 重映射与 Markdown `<details>`）、v3 向下兼容与异常回滚保护 |
+| `tests/search-and-sandbox.test.ts` | 隐藏分支全文检索与多层祖先路径激活、只读沙盒 `iframe` 禁 `allow-same-origin` 与 CSP 校验、带 UTF-8 BOM 的 RFC 4180 CSV / TSV / Diff 纯净代码提取、对话透镜与 DeepSeek 身份隔离 |
+| `tests/security-migration.test.ts` | 旧版 `localStorage` 明文 API Key 迁移至凭据库、失败/回读不匹配零误删保护、固定长度掩码、`tauri.conf.json` CSP 与 `capabilities/default.json` 白名单静态审计 |
+| `src-tauri/src/url_fetch.rs` | Rust 侧 SSRF 静态+IP 校验单元测试（`cargo test`） |
+| `verify/attachment-policy.check.mjs` | 附件准入 510 状态穷尽模型检查（可配合 `verify/mutate.mjs` 验证变异捕杀） |
 
-本地曾用 `F:\Automation\_lightseek_harness\` 下的临时脚本验证（`serve.mjs`、`think-test.mjs`、`download-test.mjs`、`shots.mjs` 等），这些脚本不在仓库内。通用做法：
+### 2. 界面与打包实测
 
-1. 用 Node 起静态服务器提供 `dist/`（每次请求读文件，避免长期占用导致无法构建），端口例如 `4780`。
-2. 用独立 `--user-data-dir` 启动 Chrome：`--headless=new --remote-debugging-port=9444 --window-size=1280,900 about:blank`；不要碰用户正在运行的 Light_Seek。
-3. Node 用全局 `WebSocket` 连接 `http://127.0.0.1:9444/json/list` 的 page target：
-   - `Fetch.enable` 拦截 `*dashscope.aliyuncs.com*`、`*api.deepseek.com*`、`*api.minimax.cn*`、`*api.moonshot.cn*`、`*open.bigmodel.cn*`；
-   - `Fetch.requestPaused` 里按请求 URL / body（model、stream、system）返回 mock SSE 或 JSON；
-   - `Runtime.evaluate` 写 localStorage 测试设置（用假的 `sk-test` Key）并操作 DOM；
-   - `Page.captureScreenshot` 截图；
-   - `Page.setDownloadBehavior` / `Browser.setDownloadBehavior` 指定下载目录验证 Markdown 下载。
-4. 已验证场景（2026-12-15）：
-   - 蜂群运行中切换会话：新会话不出现旧会话的卡片与阵容弹窗；
-   - DashScope `{code,message,request_id}` 错误：失败卡片显示本地化的「模型尚未开通」提示，不再显示原始 JSON；
-   - 蜂群面板几何：卡片按内容高度排列，无拉伸空白；汇总成功后面板关闭；
-   - Qwen 关闭思考：请求体含 `enable_thinking: false` 且不含 `thinking_budget`；
-   - 单条回复 Markdown 下载（强制走回退路径）：出现提示「已开始下载，请到系统下载文件夹查看」，生成文件名取正文标题，内容与 Markdown 原文一致。
-5. 验证完结束自己启动的 node / Chrome 进程（按命令行匹配 `*_lightseek_harness*`），不要误杀其他进程。
+静态检查与单测通过不代替运行时界面验证（历史上出现过仅运行时暴露的 TDZ 白屏）：
 
-### 3. 真实应用（WebView2）CDP 调试
+- **无头 Chrome + CDP mock**：起本地静态服务提供 `dist/`，用独立 `--user-data-dir` 启动无头 Chrome，通过 `Fetch.enable` 拦截厂商域名返回 mock SSE/JSON 验证 UI 与下载。
+- **真实 WebView2 调试**：设置 `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9333"` 后启动 release exe，连 `http://127.0.0.1:9333/json/list` 抓取真实异常与控制台日志（不要在用户正在运行应用时重复启动实例）。
+- **打包验收**：`tauri build` 返回 0 并产出 `Light_Seek.exe`、MSI、NSIS 三件套，确认时间戳更新且启动不白屏。
 
-release 版 exe 没有控制台输出，可用 WebView2 远程调试端口抓真实报错：
+## 七、已知限制与后续演进
 
-```powershell
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9333"
-& "F:\Automation\Light_Seek\src-tauri\target\release\Light_Seek.exe"
-```
-
-然后用 Node 连 `http://127.0.0.1:9333/json/list` 的 `webSocketDebuggerUrl`：`Runtime.enable` + `Log.enable` → `Page.reload` → 收集 `Runtime.exceptionThrown` / `Runtime.consoleAPICalled`；可 `Page.captureScreenshot`、`Runtime.evaluate` 读 localStorage / 量元素。
-
-注意事项：
-
-- 用户的应用正在运行时不要再起实例：WebView2 配置目录被占用会启动失败。
-- 改用户设置前先记录原值，验证完写回；不要点会触发真实 API 的按钮（会消耗额度）。
-- 点下拉用 `[role="listbox"][aria-label="…"]` 精确定位，避免点错菜单。
-- 脚本放系统 Temp 或独立的 harness 目录，用完删除。
-
-### 4. 打包后的最终验证
-
-- `pnpm tauri:build`（或等价命令）最后输出 `Finished 2 bundles` 且退出码为 0。
-- 检查 `src-tauri/target/release/Light_Seek.exe` 与 bundle 下安装包的时间戳 / 大小是否更新。
-- 如有条件，启动新 exe 确认窗口正常、主界面不是白屏；注意不要在用户正在使用时占用 exe。
-
-## 七、已知限制与风险
+### 当前仍存在的限制
 
 | 项 | 说明 |
 | --- | --- |
-| API Key 明文存储 | 存在 WebView 的 localStorage，未加密。设置页已提示「仅保存在本机」。计划改用系统凭据管理器 |
-| 模型视觉能力标记未填 | `ModelConfig.vision` 全部缺省（按支持处理），非多模态模型会在服务端报错而非本地拦截 |
-| 内联附件未逐家实测 | 各厂商 Anthropic 兼容端点是否接受 base64 图片 / PDF、Qwen 哪些模型多模态、各家请求体上限——需真实 Key 探测 |
-| Qwen 通道丢弃 PDF | OpenAI 兼容通道没有 document 表示，内联 PDF 会被丢掉 |
-| 思考控制是启发式 | 仅对 qwen3 及以上 id 下发 `enable_thinking` / `thinking_budget`，依据是厂商行为与真实报错；发现反例要改成模型级标记 |
-| 蜂群成员不看上下文 | 成员只收到这条 prompt；成员结果不写入会话，汇总成功后卡片关闭，失败/停止时保留可回看 |
-| 蜂群规模 2–6 | 超过 6 个成本与汇总质量都失控（`MAX_MEMBERS`） |
-| 强制思考模型延迟 | MiniMax M4 / Kimi K3 / GLM 5.4 等无法关闭思考，已显示「思考中」并把成员档位降到最低；真实响应速度仍取决于厂商 |
-| GLM 模型列表端点未记载 | 官方 OpenAPI 规范不含 `/models` 路径，当前端点为实测存在；「一键获取模型」可能失败并提示使用预置模型 |
-| DeepSeek 模型名 | 代码用 `deepseek-flash` / `deepseek-v4-pro`；官方文档另有 `deepseek-v4-flash`，若报模型不存在需改 |
-| 语音仅 DeepSeek | 依赖其专有 ASR/TTS 接口 |
-| 下载对话框 | `showSaveFilePicker` 在部分 WebView 不可用，会静默回退到默认下载目录；已通过提示文案告知用户 |
-| Tauri CSP | `tauri.conf.json` 的 `security.csp` 目前是 `null`，未配置 CSP；后续可收紧，但需先验证 KaTeX/Mermaid/内联样式等不受影响 |
-| exe 体积约 16 MB | 引入 reqwest + rustls 是彻底解决跨域的代价（未引入 Electron） |
+| 浏览器开发模式 Key 存储 | 桌面端已全部迁移至 Windows 凭据管理器（零明文落盘）；仅纯 Web 浏览器开发模式下回退 `localStorage` |
+| 语音仅 DeepSeek | 依赖 DeepSeek 专有 ASR/TTS；`useVoiceInput` 复用当前厂商 Key（仅在 DeepSeek 展示入口） |
+| OpenCode Go 实验性 | 属 BYOK 实验性接入；`Beam Contributor` / `Iceman Contributor Free` 若遇工作区隐私策略拒绝，需用户在 OpenCode 控制台 Privacy 中开启对应选项 |
+| GLM 模型列表端点 | 官方 OpenAPI 未正式记载 `/api/paas/v4/models`，失败时保留预置模型 |
+| 部分预置视觉/PDF 边界 | 通过「一键获取模型」拉取的普通厂商模型默认不含模态元数据，按支持视觉处理；OpenCode Go 已按实时目录 `modalities.input` 精确判定 |
+| exe 体积约 16.7 MiB | 内嵌 `reqwest` + `rustls` + `keyring` + `global-shortcut`（解决跨厂商 CORS、代理继承、系统凭据库与全局快问） |
 
-## 八、待办
+### v0.2 已完成清单
 
-- [ ] 用真实 API Key 实测各厂商内联附件（图片 / PDF）与蜂群完整链路
-- [ ] 补齐预设模型的 `vision` 标记
-- [ ] API Key 改用系统凭据管理器加密存储
-- [ ] 考虑将 `supportsThinkingControl` 的 id 启发式改成模型级 `ModelConfig` 标记
-- [ ] 评估为 Tauri 配置合理的 CSP
-- [ ] 考虑加入自动化测试框架（目前只有手工 + CDP harness）
-- [ ] 版本升级时同步 `package.json` / `tauri.conf.json` / `Cargo.toml` 并更新 README 中的版本号与下载链接
+[`技术增强规格书.md`](./技术增强规格书.md) 四大模块已全部落地：
 
-## 九、git、发布与文档
+- [x] **阅读流与局部追问**：统一右侧抽屉 `RightUtilityDrawer`、划词页边旁注追问（`MarginThread`）与一键并入主线、跨消息多片段引用托盘（Quote Tray）、长回复悬浮大纲（TOC）
+- [x] **消息树 × 蜂群深化**：蜂群 `swarmSnapshot` 落库、一键扶正为兄弟分支、第二轮匿名交叉质询、分支版本 Diff 对比弹窗、带完整历史的 2–3 栏并排盲测竞技场（Arena）
+- [x] **桌面原生与安全加固**：Windows 凭据管理器（`keyring`）+ 自动迁移与固定掩码、全局热键悬浮快问窗（`Alt+Space`）、全分支本地全文检索（`Ctrl+K`）、`/slash` 对话透镜、Rust 侧 `fetch_public_url` SSRF+DNS 校验、收紧 Tauri CSP 与 HTTP 白名单
+- [x] **只读微渲染沙盒与增强 Markdown**：无同源权限 HTML/SVG 沙盒预览面板、小 SVG 气泡内联与导出、GFM 表格 TSV/带 BOM CSV/Markdown、代码块行号引用与 `diff` 复制纯净变更后代码
+- [x] **存储升级与测试体系**：`DB_VERSION = 12` 非破坏升级、`EXPORT_FORMAT_VERSION = 4`（向下兼容 v1–v3）、4 套新增自动化测试与 `v0.2.0` 发布包构建验收
+- [ ] **发布收尾**：按需整理提交并发布 `v0.2.0` GitHub Release
 
-### git 状态
+## 八、Git、发布与文档约定
 
-| 项 | 当前值 |
-| --- | --- |
-| 工作区根 | `F:/Automation/Light_Seek` |
-| remote `origin` | `https://github.com/haorantang1999/Light_Seek.git` |
-| 默认 / 当前分支 | `light_seek-dev`（跟踪 `origin/light_seek-dev`） |
-| 远端分支 | 只有 `light_seek-dev`；旧的 `qingyan-dev` 已删除，默认分支已切换 |
-| 提交历史 | `cdf9617` 上游 v0.1.4 → `ccfaf00` 多厂商 + Tauri → `709fc10` 改名 + Markdown 下载 → `1d038e6` 蜂群重做与全量 DEBUG → `9335575` 蜂群延迟 / Markdown 下载 / README 截图 → `2f7b545` README 产品主张 |
-| 标签 / Release | `v0.1.4` |
-| 未提交改动 | 无（工作区只剩未跟踪的 `.workbuddy/`，按约定不提交） |
+### 近期提交历史（`light_seek-dev`）
 
-提交时排除 `.workbuddy/`：
+- `c96fb1d` → `5b93563` → `eb48dd8`：Phase 0/1 协议适配层、OpenCode Go 初版、`v0.1.5`
+- `1f30075` → `a16f579` → `10b2ba6`：Anthropic `web_search` 修复、非 DeepSeek 自动标题、全厂商 URL 预抓取、跨厂商 Files API 与 Qwen PDF 提取、`v0.1.6`
+- `41851cd` → `9fad5f8` → `9461d2a`：类型环解耦、`ModelSpec` 统一、Phase 2 中性事件 `ChatEvent`、Phase 3 `store.ts` 拆分为 `runtime/*`
+- `ba82989` → `ef33eab` → `ae72ece` → `288ecca`：视觉/PDF 本地统一拦截、属性与流程测试、工具栏窄屏溢出修复、关闭 `dragDropEnabled` 恢复原生文件拖拽
+- **当前未提交工作区**：OpenCode Go 4 协议 32 模型支持 + **`v0.2.0` 全量技术增强落地**（四大模块、`DB_VERSION = 12`、`EXPORT_FORMAT_VERSION = 4`、安全加固、84 项前端测试 + 2 项 Rust 测试 + 510 状态校验）及文档同步
+
+### 提交与发布规范
+
+提交时**始终排除 `.workbuddy/`**（不提交 AI 工具记忆、不提交 `dist/`、`src-tauri/target/` 或真实 Key）：
 
 ```powershell
 git add -A -- ':!.workbuddy'
@@ -431,43 +291,13 @@ git commit -m "…"
 git push origin light_seek-dev
 ```
 
-注意 `src-tauri/.gitignore` 已忽略 `/target/`、`/gen/schemas` 与 `/.cargo/`（本机代理配置），根目录 `.gitignore` 忽略 `dist/`，提交前确认 `git status` 里没有大文件或敏感配置。
-
-### GitHub Release（exe 不上传进 git 仓库）
-
-exe / 安装包被 `.gitignore` 忽略，不进入版本库；通过 GitHub Release 分发。
-
-- 当前 Release：`https://github.com/haorantang1999/Light_Seek/releases/tag/v0.1.4`
-- 当前资产：`Light_Seek.exe`、`Light_Seek_0.1.4_x64-setup.exe`、`Light_Seek_0.1.4_x64_en-US.msi`
-- `gh` 在本机 `F:\Tools\gh\bin`，需要登录或用 `GH_TOKEN`；曾用 `git credential fill` 取到的 token 调用 API。token 权限为 `repo`（可创建 Release、上传资产、改 Topics / 默认分支），不要输出真实 token。
-- 新版本发布流程：
-  1. 改版本号三处并重新打包（确保 Light_Seek 已关闭）；
-  2. 提交并推送（`light_seek-dev`）；
-  3. 打 tag / 创建 release，上传 exe 与 NSIS / MSI 安装包；
-  4. 更新 README 截图中显示的发行版信息与下载链接（如有版本号硬编码）。
-
-示例（需先有 token / gh 登录）：
+发布 GitHub Release（exe / MSI / NSIS 不进 git，作为 Release 资产上传）：
 
 ```powershell
-gh release create v0.1.5 --target light_seek-dev --title "Light_Seek v0.1.5" --notes "…" `
+gh release create v0.1.7 --target light_seek-dev --title "Light_Seek v0.1.7" --notes "…" `
   "F:\Automation\Light_Seek\src-tauri\target\release\Light_Seek.exe" `
-  "F:\Automation\Light_Seek\src-tauri\target\release\bundle\nsis\Light_Seek_0.1.5_x64-setup.exe" `
-  "F:\Automation\Light_Seek\src-tauri\target\release\bundle\msi\Light_Seek_0.1.5_x64_en-US.msi"
+  "F:\Automation\Light_Seek\src-tauri\target\release\bundle\nsis\Light_Seek_0.1.7_x64-setup.exe" `
+  "F:\Automation\Light_Seek\src-tauri\target\release\bundle\msi\Light_Seek_0.1.7_x64_en-US.msi"
 ```
 
-### 文档地图
-
-| 文档 | 用途 |
-| --- | --- |
-| `README.md` / `README.zh-CN.md` | 面向用户的产品介绍、截图（`docs/screenshots/`）、功能、安装、关键词 |
-| `HANDOVER.md` | 本文件：开发交接、架构、验证、发布 |
-| `CHANGES.md` | 相对上游的改动记录与决策依据 |
-| `DOCS.md` | 文档索引与代码地图 |
-| `LICENSE` | MIT，保留上游版权声明，不要改 |
-
-### 接手后建议步骤
-
-1. 读 `README.md` 了解产品定位，再读本文件与 `CHANGES.md`。
-2. 检查 `git status --short --branch`，保持默认分支 `light_seek-dev`。
-3. 跑静态检查确认基线；改动界面或交互后必须用无头浏览器 / exe 实测。
-4. 如需修改 exe：先关闭 Light_Seek，再删 `dist/` 并重新 `tauri build`；完成后如需发布，更新版本、提交推送并上传 GitHub Release 资产。
+文档索引与完整代码地图见 [`DOCS.md`](./DOCS.md)。

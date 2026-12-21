@@ -153,10 +153,41 @@ type OpenAIChunk = {
   id?: string
   model?: string
   choices?: {
-    delta?: { content?: string | null; reasoning_content?: string | null }
+    delta?: {
+      content?: string | null
+      reasoning_content?: string | null
+      reasoning?: string | null
+      reasoning_details?: Array<{ text?: string | null; summary?: string | null }> | null
+    }
     finish_reason?: string | null
   }[]
   usage?: { prompt_tokens?: number; completion_tokens?: number }
+}
+
+const readDeltaReasoning = (
+  delta?: NonNullable<OpenAIChunk['choices']>[number]['delta']
+): string => {
+  if (!delta) {
+    return ''
+  }
+  if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) {
+    return delta.reasoning_content
+  }
+  if (typeof delta.reasoning === 'string' && delta.reasoning) {
+    return delta.reasoning
+  }
+  if (Array.isArray(delta.reasoning_details)) {
+    return delta.reasoning_details
+      .map((item) =>
+        typeof item?.text === 'string'
+          ? item.text
+          : typeof item?.summary === 'string'
+            ? item.summary
+            : ''
+      )
+      .join('')
+  }
+  return ''
 }
 
 const toUsage = (usage: NonNullable<OpenAIChunk['usage']>): MessageUsage => ({
@@ -236,7 +267,7 @@ export async function* streamOpenAIEndpoint(
       }
     }
     const choice = chunk.choices?.[0]
-    const reasoning = choice?.delta?.reasoning_content
+    const reasoning = readDeltaReasoning(choice?.delta)
     if (reasoning) {
       if (thinkingIndex < 0) {
         thinkingIndex = nextIndex++

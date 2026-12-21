@@ -18,22 +18,28 @@ import {
 } from '../../services/chat/backup.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { useChatStore } from '../../services/chat/store.js'
-import { ApiError, fetchModels } from '../../services/api/client.js'
+import { ApiError, fetchModels, syncDynamicModels } from '../../services/api/client.js'
 import { PROVIDERS, getProvider } from '../../config/providers.js'
 import { regionCodes, getRegionName, provinces } from '../../services/location.js'
 import {
+  defaultModelFor,
   isChineseBrowser,
+  modelOptions,
   setAccent,
   setFetchedModels,
   setLocale,
   setLocation,
   setProviderId,
+  setQuickAskPreference,
+  setQuickAskShortcut,
+  setQwenRustChannel,
   setThemePreference,
   setTtsVoice,
   useSettings,
   type Accent,
   type ThemePreference,
 } from '../../services/settings.js'
+import { invokeTauri, isTauriDesktop } from '../../services/tauriBridge.js'
 import { useTranslate, type TranslationKey, type TranslationMessage } from '../../i18n/index.js'
 import { Button } from '../base/Button.js'
 import { Modal } from '../base/Modal.js'
@@ -125,8 +131,12 @@ const SettingsContent = ({
               <ApiKeyField editor={apiKeyEditor} />
               <FetchModelsSetting />
               <div className={styles.cell}>
-                <div className={styles.description}>{t('apiKeyPrivacyHint')}</div>
+                <div className={styles.description}>
+                  {t(isTauriDesktop() ? 'apiKeyStorageKeyring' : 'apiKeyStorageLocal')}
+                </div>
               </div>
+              <QwenChannelSetting />
+              <QuickAskSettings />
               <LocationSetting />
               {isMobile ? <ApiKeyConfirm editor={apiKeyEditor} /> : null}
             </>
@@ -230,6 +240,160 @@ const useHistoryDelete = () => {
     },
     confirm,
   }
+}
+
+const formatRecordedShortcut = (event: KeyboardEvent): string | null => {
+  const mods: string[] = []
+  if (event.ctrlKey) {
+    mods.push('Ctrl')
+  }
+  if (event.altKey) {
+    mods.push('Alt')
+  }
+  if (event.shiftKey) {
+    mods.push('Shift')
+  }
+  if (event.metaKey) {
+    mods.push('Super')
+  }
+  if (mods.length === 0) {
+    return null
+  }
+  const key = event.key
+  if (['Control', 'Alt', 'Shift', 'Meta'].includes(key)) {
+    return null
+  }
+  const normalized =
+    key === ' '
+      ? 'Space'
+      : key.length === 1
+        ? key.toUpperCase()
+        : key
+  return [...mods, normalized].join('+')
+}
+
+const QwenChannelSetting = () => {
+  const t = useTranslate()
+  const qwenRustChannel = useSettings((state) => state.qwenRustChannel)
+  return (
+    <SettingCell
+      label={t('settingsQwenRustChannel')}
+      description={t('settingsQwenRustChannelHint')}
+      status={null}
+      action={
+        <input
+          type="checkbox"
+          aria-label={t('settingsQwenRustChannel')}
+          checked={qwenRustChannel}
+          onChange={(event) => setQwenRustChannel(event.target.checked)}
+        />
+      }
+    />
+  )
+}
+
+const QuickAskSettings = () => {
+  const t = useTranslate()
+  const shortcut = useSettings((state) => state.quickAskShortcut)
+  const quickAskProviderId = useSettings((state) => state.quickAskProviderId)
+  const quickAskModel = useSettings((state) => state.quickAskModel)
+  const currentProviderId = useSettings((state) => state.providerId)
+  const fetchedModels = useSettings((state) => state.fetchedModels)
+  const [recording, setRecording] = useState(false)
+  const [status, setStatus] = useState<Status>(null)
+
+  const activeProvider = quickAskProviderId || currentProviderId
+  const options = modelOptions(activeProvider, fetchedModels)
+  const activeModel = quickAskModel || defaultModelFor(activeProvider, fetchedModels)
+
+  useEffect(() => {
+    if (!recording) {
+      return
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.key === 'Escape') {
+        setRecording(false)
+        return
+      }
+      const next = formatRecordedShortcut(event)
+      if (!next) {
+        return
+      }
+      setRecording(false)
+      if (isTauriDesktop()) {
+        void invokeTauri<string>('set_quick_ask_shortcut', { shortcut: next })
+          .then((applied) => {
+            setQuickAskShortcut(applied)
+            setStatus({ key: 'settingsQuickAskShortcutSaved', params: { shortcut: applied } })
+          })
+          .catch((error: unknown) => {
+            setStatus({
+              key: 'settingsQuickAskShortcutConflict',
+              params: { message: error instanceof Error ? error.message : String(error) },
+              error: true,
+            })
+          })
+      } else {
+        setQuickAskShortcut(next)
+        setStatus({ key: 'settingsQuickAskShortcutSaved', params: { shortcut: next } })
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [recording])
+
+  return (
+    <>
+      <SettingCell
+        label={t('settingsQuickAskShortcut')}
+        description={t('settingsQuickAskShortcutHint')}
+        status={status}
+        action={
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <code style={{ fontSize: '12px' }}>{shortcut}</code>
+            <Button
+              variant="outlined"
+              size="s"
+              onClick={() => {
+                setStatus(null)
+                setRecording((value) => !value)
+              }}
+            >
+              {recording ? t('settingsQuickAskRecording') : t('settingsQuickAskRecord')}
+            </Button>
+          </div>
+        }
+      />
+      <SettingCell
+        label={t('settingsQuickAskProvider')}
+        status={null}
+        action={
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <Select
+              ariaLabel={t('settingsQuickAskProvider')}
+              value={activeProvider}
+              options={PROVIDERS.filter((item) => item.enabled).map((item) => ({
+                value: item.id,
+                label: item.label,
+              }))}
+              onChange={(pid) =>
+                setQuickAskPreference(pid, defaultModelFor(pid, fetchedModels) || null)
+              }
+            />
+            <Select
+              ariaLabel={t('settingsQuickAskModel')}
+              value={activeModel}
+              disabled={options.length === 0}
+              options={options}
+              onChange={(mid) => setQuickAskPreference(activeProvider, mid)}
+            />
+          </div>
+        }
+      />
+    </>
+  )
 }
 
 const LocationSetting = () => {
@@ -381,26 +545,33 @@ const FetchModelsSetting = () => {
   const [loading, setLoading] = useState(false)
   const [status, setStatus] = useState<Status>(null)
 
-  // 切换厂商后上一家的结果不再适用
+  // 切换厂商后上一家的结果不再适用；动态模型厂商无缓存时自动拉取一次
   useEffect(() => {
     setStatus(null)
+    void syncDynamicModels(providerId)
   }, [providerId])
 
   const run = async () => {
     if (loading) {
       return
     }
-    if (!apiKey && !getProvider(providerId).publicModels) {
+    const targetProviderId = providerId
+    if (!apiKey && !getProvider(targetProviderId).publicModels) {
       setStatus({ key: 'settingsFetchModelsNeedKey', error: true })
       return
     }
     setLoading(true)
     setStatus(null)
     try {
-      const ids = await fetchModels(apiKey ?? '')
-      setFetchedModels(providerId, ids)
-      setStatus({ key: 'settingsFetchModelsSuccess', params: { count: String(ids.length) } })
+      const ids = await fetchModels(apiKey ?? '', undefined, targetProviderId)
+      setFetchedModels(targetProviderId, ids)
+      if (useSettings.getState().providerId === targetProviderId) {
+        setStatus({ key: 'settingsFetchModelsSuccess', params: { count: String(ids.length) } })
+      }
     } catch (error) {
+      if (useSettings.getState().providerId !== targetProviderId) {
+        return
+      }
       // 端点不存在、响应为空这类本地化错误直接展示原文，其余带上服务端信息
       setStatus(
         error instanceof ApiError && error.localMessage

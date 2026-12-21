@@ -52,3 +52,23 @@ body.change-theme *::after {
     overscroll-behavior-y: none;
   }
 }
+
+@keyframes lsSearchHighlightPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(57, 100, 254, 0.45);
+    background-color: rgba(57, 100, 254, 0.14);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(57, 100, 254, 0);
+    background-color: rgba(57, 100, 254, 0.08);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(57, 100, 254, 0);
+    background-color: transparent;
+  }
+}
+
+.ls-search-highlight {
+  border-radius: 12px;
+  animation: lsSearchHighlightPulse 1.8s ease-out;
+}

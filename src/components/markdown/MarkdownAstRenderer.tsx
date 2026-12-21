@@ -11,6 +11,7 @@ import type {
 import { CitationLink } from '../search/CitationLink.js'
 import { CodeBlock } from './CodeBlock.js'
 import { ImageAsLink, Link } from './Link.js'
+import { MarkdownTable } from './MarkdownTable.js'
 import { InlineMath, MathBlock } from './MathFormula.js'
 
 const Html = memo(function Html({ value }: { value: string }) {
@@ -45,7 +46,7 @@ const List = memo(function List({ node, loading }: { node: ListNode; loading: bo
 const Table = memo(function Table({ node }: { node: TableNode }) {
   const columnCount = node.children[0]?.children.length
   return (
-    <div className="markdown-table-wrapper">
+    <MarkdownTable node={node}>
       <table>
         {node.children[0] ? (
           <thead>
@@ -83,7 +84,7 @@ const Table = memo(function Table({ node }: { node: TableNode }) {
           </tbody>
         ) : null}
       </table>
-    </div>
+    </MarkdownTable>
   )
 })
 
@@ -159,10 +160,13 @@ const MarkdownBlockContentOrDefinitionContent = memo(
   function MarkdownBlockContentOrDefinitionContent({
     nodes,
     loading,
+    headingPrefix,
   }: {
     nodes: Array<BlockContent | DefinitionContent>
     loading: boolean
+    headingPrefix?: string
   }) {
+    let headingCounter = 0
     return nodes.map((node, index) => {
       switch (node.type) {
         case 'math':
@@ -177,14 +181,19 @@ const MarkdownBlockContentOrDefinitionContent = memo(
           )
         case 'html':
           return <Html key={index} value={node.value} />
-        case 'heading':
+        case 'heading': {
+          const anchorId =
+            headingPrefix && node.depth <= 3
+              ? `toc-${headingPrefix}-${headingCounter++}`
+              : undefined
           return node.children.length === 0
             ? null
             : createElement(
                 `h${node.depth}`,
-                { key: index },
+                { key: index, ...(anchorId ? { 'data-toc-id': anchorId } : {}) },
                 <MarkdownPhrasingContent nodes={node.children} />
               )
+        }
         case 'paragraph':
           return (
             <p key={index} className="ds-markdown-paragraph">
@@ -217,10 +226,12 @@ export const MarkdownAstRenderer = memo(function MarkdownAstRenderer({
   onUpdate,
   className,
   loading = false,
+  headingPrefix,
 }: {
   ast: Root
   className?: string
   loading?: boolean
+  headingPrefix?: string
   /**
    * layoutEffect 之后触发 -> 进行页面滚动
    */
@@ -239,9 +250,10 @@ export const MarkdownAstRenderer = memo(function MarkdownAstRenderer({
         <MarkdownBlockContentOrDefinitionContent
           nodes={ast.children as Array<BlockContent | DefinitionContent>}
           loading={loading}
+          headingPrefix={headingPrefix}
         />
       </div>
     ),
-    [className, ast.children, loading]
+    [className, ast.children, loading, headingPrefix]
   )
 })

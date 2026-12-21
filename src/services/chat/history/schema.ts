@@ -1,6 +1,15 @@
+import type {
+  MarginAnchor,
+  MarginThread,
+  MarginTurn,
+  QuoteItem,
+  SwarmSnapshot,
+  SwarmSnapshotMember,
+} from '../types.js'
 import { BackupError, fail } from './errors.js'
 import {
   EXPORT_FORMAT_VERSION,
+  MIN_IMPORT_FORMAT_VERSION,
   type ChatMessage,
   type FileEntry,
   type Fragment,
@@ -197,6 +206,108 @@ const fragment: Read<Fragment | null> = (value) => {
   }
 }
 
+const readSwarmSnapshotMember: Read<SwarmSnapshotMember> = (value) => {
+  const item = record(value)
+  return {
+    id: string(item.id),
+    providerId: string(item.providerId),
+    model: string(item.model),
+    label: string(item.label),
+    status: oneOf('done', 'error', 'stopped')(item.status),
+    text: string(item.text),
+    ...(typeof item.thinking === 'string' ? { thinking: item.thinking } : {}),
+    ...(typeof item.anonymousLabel === 'string' ? { anonymousLabel: item.anonymousLabel } : {}),
+    ...(typeof item.critique === 'string' ? { critique: item.critique } : {}),
+  }
+}
+
+const readSwarmSnapshot: Read<SwarmSnapshot> = (value) => {
+  const item = record(value)
+  return {
+    task: string(item.task),
+    managerProvider: string(item.managerProvider),
+    managerModel: string(item.managerModel),
+    ...(typeof item.crossCritique === 'boolean' ? { crossCritique: item.crossCritique } : {}),
+    ...(typeof item.critiqueSkippedReason === 'string'
+      ? { critiqueSkippedReason: item.critiqueSkippedReason }
+      : {}),
+    members: list(readSwarmSnapshotMember)(item.members),
+    createdAt: number(item.createdAt),
+  }
+}
+
+const readQuoteItem: Read<QuoteItem> = (value) => {
+  const item = record(value)
+  const range =
+    Array.isArray(item.lineRange) &&
+    item.lineRange.length === 2 &&
+    typeof item.lineRange[0] === 'number' &&
+    typeof item.lineRange[1] === 'number'
+      ? ([item.lineRange[0], item.lineRange[1]] as [number, number])
+      : undefined
+  return {
+    id: string(item.id),
+    sessionId: string(item.sessionId),
+    sourceMessageId: string(item.sourceMessageId),
+    sourceRole: oneOf('user', 'assistant')(item.sourceRole),
+    ...(typeof item.sourceLabel === 'string' ? { sourceLabel: item.sourceLabel } : {}),
+    text: string(item.text),
+    ...(typeof item.language === 'string' ? { language: item.language } : {}),
+    ...(range ? { lineRange: range } : {}),
+    createdAt: number(item.createdAt),
+  }
+}
+
+const readMarginAnchor: Read<MarginAnchor> = (value) => {
+  const item = record(value)
+  const range =
+    Array.isArray(item.lineRange) &&
+    item.lineRange.length === 2 &&
+    typeof item.lineRange[0] === 'number' &&
+    typeof item.lineRange[1] === 'number'
+      ? ([item.lineRange[0], item.lineRange[1]] as [number, number])
+      : undefined
+  return {
+    quoteText: string(item.quoteText),
+    ...(typeof item.prefixContext === 'string' ? { prefixContext: item.prefixContext } : {}),
+    ...(typeof item.suffixContext === 'string' ? { suffixContext: item.suffixContext } : {}),
+    ...(typeof item.codeBlockIndex === 'number' ? { codeBlockIndex: item.codeBlockIndex } : {}),
+    ...(range ? { lineRange: range } : {}),
+  }
+}
+
+const readMarginTurn: Read<MarginTurn> = (value) => {
+  const item = record(value)
+  return {
+    id: string(item.id),
+    role: oneOf('user', 'assistant')(item.role),
+    content: string(item.content),
+    ...(typeof item.reasoningContent === 'string'
+      ? { reasoningContent: item.reasoningContent }
+      : {}),
+    ...(typeof item.providerId === 'string' ? { providerId: item.providerId } : {}),
+    ...(typeof item.model === 'string' ? { model: item.model } : {}),
+    status: oneOf('streaming', 'completed', 'stopped', 'error')(item.status),
+    createdAt: number(item.createdAt),
+  }
+}
+
+export const readMarginThreads: Read<MarginThread[]> = list((value) => {
+  const item = record(value)
+  return {
+    id: string(item.id),
+    sessionId: sessionId(item.sessionId),
+    hostMessageId: string(item.hostMessageId),
+    anchor: readMarginAnchor(item.anchor),
+    turns: list(readMarginTurn)(item.turns),
+    ...(typeof item.mergedToMessageId === 'string'
+      ? { mergedToMessageId: item.mergedToMessageId }
+      : {}),
+    createdAt: number(item.createdAt),
+    updatedAt: number(item.updatedAt),
+  }
+})
+
 const message: Read<ChatMessage> = (value) => {
   const item = record(value)
   return {
@@ -217,6 +328,18 @@ const message: Read<ChatMessage> = (value) => {
     accumulated_token_usage: count(item.accumulated_token_usage),
     inserted_at: time(item.inserted_at),
     fragments: list(fragment)(item.fragments).filter((item): item is Fragment => item !== null),
+    ...(typeof item.provider_id === 'string' ? { provider_id: item.provider_id } : {}),
+    ...('model' in item ? { model: nullable(string)(item.model) } : {}),
+    ...(item.swarm_snapshot !== undefined
+      ? { swarm_snapshot: readSwarmSnapshot(item.swarm_snapshot) }
+      : {}),
+    ...(item.quotes !== undefined ? { quotes: list(readQuoteItem)(item.quotes) } : {}),
+    ...(typeof item.arena_group_id === 'string' ? { arena_group_id: item.arena_group_id } : {}),
+    ...(typeof item.arena_index === 'number' ? { arena_index: count(item.arena_index) } : {}),
+    ...(typeof item.arena_blind === 'boolean' ? { arena_blind: item.arena_blind } : {}),
+    ...(typeof item.arena_label === 'string' ? { arena_label: item.arena_label } : {}),
+    ...(typeof item.arena_winner === 'boolean' ? { arena_winner: item.arena_winner } : {}),
+    ...(typeof item.lens_id === 'string' ? { lens_id: item.lens_id } : {}),
   }
 }
 
@@ -226,15 +349,19 @@ const sessionId: Read<string> = (value) => {
   return id && !/[/\\]/.test(id) && id !== '.' && id !== '..' ? id : invalid()
 }
 
-/** 版本号用于校验归档格式兼容性；字段结构由各字段的校验函数保证。 */
-export const checkManifest = (value: unknown): void => {
+/** 版本号用于校验归档格式兼容性：接受 v1–v4，拒绝更高版本或非法值。 */
+export const checkManifest = (value: unknown): number => {
   const version = record(value).export_format_version
-  if (typeof version === 'number' && version > EXPORT_FORMAT_VERSION) {
-    fail('backupNewerVersion')
+  if (typeof version !== 'number' || !Number.isInteger(version)) {
+    return fail('backupInvalidVersion')
   }
-  if (version !== EXPORT_FORMAT_VERSION) {
-    fail('backupInvalidVersion')
+  if (version > EXPORT_FORMAT_VERSION) {
+    return fail('backupNewerVersion')
   }
+  if (version < MIN_IMPORT_FORMAT_VERSION) {
+    return fail('backupInvalidVersion')
+  }
+  return version
 }
 
 export const readSessionIndex: Read<SessionIndexEntry[]> = list((value) => {
@@ -258,6 +385,7 @@ export const readSessionFile: Read<SessionFile> = (value) => {
     current_message_id: count(item.current_message_id),
     inserted_at: time(item.inserted_at),
     updated_at: time(item.updated_at),
+    ...(typeof item.active_lens_id === 'string' ? { active_lens_id: item.active_lens_id } : {}),
     messages: list(message)(item.messages),
   }
 }

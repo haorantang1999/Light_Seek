@@ -1,0 +1,135 @@
+.modal {
+  width: min(980px, 92vw);
+  max-width: 92vw;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.pickerGroup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.modeGroup {
+  margin-left: auto;
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--dsw-alias-markdown-code-block);
+  gap: 2px;
+}
+
+.modeBtn {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+
+  &.modeActive {
+    background: var(--dsw-alias-bg-base);
+    border-color: var(--dsw-alias-border-l2);
+    color: var(--dsw-alias-label-primary);
+    font-weight: 500;
+  }
+}
+
+.body {
+  max-height: 62vh;
+  overflow: auto;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  background: var(--dsw-alias-markdown-code-block);
+  font-family: var(--ds-font-family-code);
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+.empty {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--dsw-font-family);
+}
+
+.inlineTable {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.splitGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.splitPane {
+  min-width: 0;
+  overflow-x: auto;
+  border-right: 1px solid var(--dsw-alias-border-l2);
+
+  &:last-child {
+    border-right: none;
+  }
+}
+
+.lineRow {
+  display: flex;
+  align-items: flex-start;
+  padding: 1px 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.lineNo {
+  flex: none;
+  width: 34px;
+  padding-right: 8px;
+  text-align: right;
+  color: var(--dsw-alias-label-caption);
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.lineMark {
+  flex: none;
+  width: 16px;
+  user-select: none;
+  font-weight: 600;
+}
+
+.lineText {
+  flex: 1;
+  min-width: 0;
+}
+
+.rowAdd {
+  background: rgba(34, 197, 94, 0.14);
+}
+
+.rowRemove {
+  background: rgba(236, 19, 19, 0.12);
+}
+
+.wordAdd {
+  background: rgba(34, 197, 94, 0.32);
+  border-radius: 3px;
+}
+
+.wordRemove {
+  background: rgba(236, 19, 19, 0.28);
+  text-decoration: line-through;
+  border-radius: 3px;
+}

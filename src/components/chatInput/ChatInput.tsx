@@ -8,7 +8,9 @@ import {
   useState,
 } from 'react'
 import {
+  IconArenaOutline16,
   IconGlobeLanguageOutline14,
+  IconLensOutline16,
   IconLoadingOutline16,
   IconPaperclipOutline16,
   IconSendOutline16,
@@ -18,6 +20,7 @@ import {
   IconThinkOutline14,
 } from '../base/icons.js'
 import {
+  defaultModelFor,
   modelOptions,
   setEffort,
   setModel,
@@ -27,6 +30,13 @@ import {
   setThinking,
   useSettings,
 } from '../../services/settings.js'
+import { syncDynamicModels } from '../../services/api/client.js'
+import { arenaKeyOf, openArenaConfig } from '../../services/chat/arenaState.js'
+import {
+  matchSlashLensCommand,
+  resolveChatLens,
+  useLensesStore,
+} from '../../services/chat/lenses.js'
 import { fileAllowedForModel } from '../../services/chat/runtime/requestPrep.js'
 import {
   PROVIDERS,
@@ -35,7 +45,14 @@ import {
   modelThinkingMode,
 } from '../../config/providers.js'
 import { useIsMobile } from '../../app/viewport.js'
-import { sendMessage, stopReply, useChatStore } from '../../services/chat/store.js'
+import {
+  sendArenaMessage,
+  sendMessage,
+  setSessionLens,
+  stopReply,
+  useChatStore,
+} from '../../services/chat/store.js'
+import type { ChatLens } from '../../services/chat/types.js'
 import {
   addDraftFiles,
   EMPTY_DRAFT,
@@ -52,7 +69,7 @@ import { openSwarmLineup, swarmKeyOf } from '../../services/chat/swarmState.js'
 import { IconButton } from '../base/IconButton.js'
 import { Select } from '../base/Select.js'
 import { Tooltip } from '../base/Tooltip.js'
-import { ensureApiKey } from '../settings/settingsDialogState.js'
+import { ensureApiKey, openSettings } from '../settings/settingsDialogState.js'
 import { DragMask, useFileDrop } from './DragMask.js'
 import { showToast } from '../base/toastState.js'
 import { ACCEPT, useUploads, validateFiles } from '../../services/attachments.js'
@@ -61,6 +78,9 @@ import { useVoiceInput } from './useVoiceInput.js'
 import { VoiceButton } from './VoiceButton.js'
 import { Spectrum } from './Spectrum.js'
 import { SwarmRosterModal } from './SwarmRosterModal.js'
+import { ArenaConfigModal } from './ArenaConfigModal.js'
+import { QuoteTrayBar } from './QuoteTrayBar.js'
+import { ActiveLensBar, CustomLensModal, SlashLensPopup } from './LensMenu.js'
 import { useTranslate } from '../../i18n/index.js'
 import styles from './ChatInput.module.css'
 
@@ -95,9 +115,18 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   // 订阅拉取结果，「一键获取模型」后下拉立即刷新
   const fetchedModels = useSettings((state) => state.fetchedModels)
   const provider = getProvider(providerId)
-  const activeModel = model ?? provider.defaultModel
-  const thinkingMode = modelThinkingMode(providerId, activeModel)
+  const activeModelOptions = modelOptions(providerId, fetchedModels)
+  const activeModel = model ?? defaultModelFor(providerId, fetchedModels)
+  const fetchedMeta = fetchedModels[providerId]?.find((item) => item.id === activeModel)
+  const thinkingMode = modelThinkingMode(providerId, activeModel, fetchedMeta)
   const searchAvailable = modelSupportsSearch(providerId, activeModel)
+
+  // 无预置模型的动态厂商（如 OpenCode Go）在尚无缓存模型时自动拉取一次
+  useEffect(() => {
+    if (provider.models.length === 0 && activeModelOptions.length === 0) {
+      void syncDynamicModels(providerId)
+    }
+  }, [providerId, provider.models.length, activeModelOptions.length])
   /** 厂商没有 Files API 时附件走内联（图片 / PDF base64、文本抽正文），加入草稿时不预上传 */
   const inline = !provider.files
   // 发送按钮的可用态：必须在 inline 声明之后订阅，选择器会在渲染时同步执行
@@ -107,6 +136,16 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const togglesRef = useRef<HTMLDivElement>(null)
+
+  const draftLensId = useLensesStore((state) => state.draftLensId)
+  const customLenses = useLensesStore((state) => state.customLenses)
+  const sessionLensId = useChatStore((state) =>
+    sessionId !== null ? (state.sessionCache[sessionId]?.activeLensId ?? null) : null
+  )
+  const activeLensId = sessionId === null ? draftLensId : sessionLensId
+  const activeLens = resolveChatLens(activeLensId)
+  // 订阅 customLenses 以保证自定义透镜改动后即时刷新
+  void customLenses
 
   useLayoutEffect(() => {
     const toggles = togglesRef.current
@@ -129,7 +168,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
       observer.observe(child)
     }
     return () => observer.disconnect()
-  }, [t, providerId, activeModel, thinkingMode, searchAvailable, effort])
+  }, [t, providerId, activeModel, thinkingMode, searchAvailable, effort, activeLens?.id])
 
   const acceptFiles = (files: File[]) => {
     if (files.length === 0 || useChatStore.getState().importingHistory) {
@@ -137,7 +176,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     }
     // 图片与原生 PDF 需要模型支持视觉；走客户端文本提取的 PDF 不受视觉能力限制
     const { providerId: currentProviderId, model: selectedModel } = useSettings.getState()
-    const currentModelId = selectedModel ?? getProvider(currentProviderId).defaultModel
+    const currentModelId = selectedModel ?? defaultModelFor(currentProviderId)
     if (files.some((file) => !fileAllowedForModel(currentProviderId, currentModelId, file.name))) {
       showToast({ key: 'uploadModelNoVision', type: 'error' })
       return
@@ -197,11 +236,34 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const recording = voice.status === 'recording'
 
   const [enhancing, setEnhancing] = useState(false)
+  const [lensManagerOpen, setLensManagerOpen] = useState(false)
+  const applyLens = (lens: ChatLens) => {
+    setSessionLens(sessionId, lens.id)
+    if (lens.preferredProviderId) {
+      setProviderId(lens.preferredProviderId)
+    }
+    if (lens.preferredModelId) {
+      setModel(lens.preferredModelId)
+    }
+    if (lens.thinkingEffort) {
+      setEffort(lens.thinkingEffort)
+    }
+    if (lens.searchEnabled !== undefined) {
+      setSearch(lens.searchEnabled)
+    }
+  }
+
+  const slashQuery = /^\/[a-zA-Z0-9_-]*$/.test(text.trimStart()) ? text.trimStart() : null
 
   /** 提示词增强：独立请求，成功后回填输入框，由用户决定是否发送 */
   const enhance = async () => {
     const current = getDraft(sessionId).text.trim()
     if (!current || enhancing || !ensureApiKey()) {
+      return
+    }
+    if (!activeModel) {
+      showToast({ key: 'chatModelRequired', type: 'error' })
+      openSettings('general')
       return
     }
     setEnhancing(true)
@@ -239,11 +301,32 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
       showToast({ ...invalid, type: 'error' })
       return
     }
+    // /slash 对话透镜快捷指令（支持单独激活或附带问题立即发送）
+    const slashMatch = matchSlashLensCommand(draft.text)
+    if (slashMatch) {
+      applyLens(slashMatch.lens)
+      setText(slashMatch.remainder)
+      if (!slashMatch.remainder && draft.attachments.length === 0) {
+        textareaRef.current?.focus()
+        return
+      }
+    }
+    // /arena 前缀快捷打开并排对比配置
+    const arenaCmd = /^\/arena(?=\s|$)/i.test(getDraft(sessionId).text.trim())
+    if (arenaCmd) {
+      setText(getDraft(sessionId).text.trim().replace(/^\/arena\s*/i, ''))
+      if (!ensureApiKey()) {
+        return
+      }
+      openArenaConfig(arenaKeyOf(sessionId))
+      return
+    }
     // /swarm 前缀或开关开启时先打开阵容弹窗，确认后才真正发送
-    const command = /^\/swarm(?=\s|$)/i.test(draft.text.trim())
+    const latestText = getDraft(sessionId).text
+    const command = /^\/swarm(?=\s|$)/i.test(latestText.trim())
     if (command || swarm) {
       if (command) {
-        setText(draft.text.trim().replace(/^\/swarm\s*/i, ''))
+        setText(latestText.trim().replace(/^\/swarm\s*/i, ''))
       }
       if (!ensureApiKey()) {
         return
@@ -253,7 +336,15 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
       return
     }
     // 文本与上传完成态由提交动作读取最新快照，不使用上一次渲染的草稿。
-    if (!ensureApiKey() || !sendMessage(sessionId)) {
+    if (!ensureApiKey()) {
+      return
+    }
+    if (!activeModel) {
+      showToast({ key: 'chatModelRequired', type: 'error' })
+      openSettings('general')
+      return
+    }
+    if (!sendMessage(sessionId)) {
       return
     }
     stopReadAloud()
@@ -265,21 +356,49 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   }
 
   return (
-    <div
-      className={clsx(styles.wrapper, sessionId === null ? styles.home : styles.session)}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          textareaRef.current?.focus({ preventScroll: true })
-        }
-      }}
-    >
-      <DraftAttachments
-        items={attachments}
-        inline={inline}
-        onRetry={retryFile}
-        onRemove={removeFile}
-      />
-      <SwarmRosterModal sessionId={sessionId} />
+    <div className={styles.outer}>
+      {slashQuery ? (
+        <SlashLensPopup
+          query={slashQuery}
+          onSelect={(lens) => {
+            applyLens(lens)
+            setText('')
+            textareaRef.current?.focus()
+          }}
+        />
+      ) : null}
+      <div
+        className={clsx(styles.wrapper, sessionId === null ? styles.home : styles.session)}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) {
+            textareaRef.current?.focus({ preventScroll: true })
+          }
+        }}
+      >
+        <QuoteTrayBar sessionId={sessionId} />
+        <ActiveLensBar
+          lens={activeLens}
+          onClear={() => setSessionLens(sessionId, null)}
+          onManage={() => setLensManagerOpen(true)}
+        />
+        <DraftAttachments
+          items={attachments}
+          inline={inline}
+          onRetry={retryFile}
+          onRemove={removeFile}
+        />
+        <SwarmRosterModal sessionId={sessionId} />
+        <ArenaConfigModal
+          sessionId={sessionId}
+          onStart={(config) => {
+            if (sendArenaMessage(sessionId, config)) {
+              stopReadAloud()
+            }
+          }}
+        />
+        {lensManagerOpen ? (
+          <CustomLensModal onClose={() => setLensManagerOpen(false)} />
+        ) : null}
       <div className={styles.textareaWrapper}>
         <textarea
           ref={textareaRef}
@@ -323,8 +442,10 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
           <Select
             ariaLabel={t('chatModel')}
             className={styles.compactSelect}
-            value={model ?? provider.defaultModel}
-            options={modelOptions(providerId, fetchedModels)}
+            value={activeModel}
+            placeholder={t('chatModelSelectPlaceholder')}
+            disabled={activeModelOptions.length === 0}
+            options={activeModelOptions}
             onChange={setModel}
           />
           <Select
@@ -399,6 +520,42 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
             >
               <IconSwarmOutline16 />
               <span className={styles.toggleLabel}>{t('swarmMode')}</span>
+            </button>
+          </Tooltip>
+          <Tooltip content={t('arenaModeTooltip')}>
+            <button
+              type="button"
+              className={styles.toggle}
+              aria-label={t('arenaMode')}
+              disabled={importingHistory || streaming || !draftReady}
+              onClick={() => {
+                if (ensureApiKey()) {
+                  openArenaConfig(arenaKeyOf(sessionId))
+                }
+              }}
+            >
+              <IconArenaOutline16 />
+              <span className={styles.toggleLabel}>{t('arenaMode')}</span>
+            </button>
+          </Tooltip>
+          <Tooltip content={t('lensTooltip')}>
+            <button
+              type="button"
+              className={clsx(styles.toggle, activeLens && styles.selected)}
+              aria-label={t('lensButton')}
+              onClick={() => {
+                if (activeLens) {
+                  setLensManagerOpen(true)
+                } else {
+                  setText('/')
+                  textareaRef.current?.focus()
+                }
+              }}
+            >
+              <IconLensOutline16 />
+              <span className={styles.toggleLabel}>
+                {activeLens ? activeLens.slashCommand : t('lensButton')}
+              </span>
             </button>
           </Tooltip>
         </div>
@@ -485,6 +642,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
         </div>
       </div>
       {dragging ? <DragMask /> : null}
+    </div>
     </div>
   )
 }

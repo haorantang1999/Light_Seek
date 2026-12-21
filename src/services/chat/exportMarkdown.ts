@@ -4,11 +4,16 @@ import { formatDate } from '../../utils/format.js'
 import { getVisibleMessages } from './branches.js'
 import * as db from './db.js'
 import { useChatStore } from './store.js'
-import type { AssistantMessage, Message, Session } from './types.js'
+import type { AssistantMessage, MarginThread, Message, Session } from './types.js'
 import { buildReplyView } from './view.js'
 
 /** 导出范围：当前分支（界面上看到的这段对话）或整个会话（含未选中的分支）。 */
 export type MarkdownScope = 'branch' | 'session'
+
+export type MarkdownExportOptions = {
+  includeSwarmMembers?: boolean
+  includeMarginThreads?: boolean
+}
 
 const pad = (value: number) => String(value).padStart(2, '0')
 
@@ -51,14 +56,79 @@ const stripCitations = (text: string) => text.replace(/\[citation:\d+\]/g, '')
 const replyText = (message: AssistantMessage) =>
   stripCitations(buildReplyView(message, false).answer?.text ?? '')
 
-const toMarkdown = (title: string, messages: Message[]) => {
+const formatSwarmDetails = (message: AssistantMessage): string => {
+  const snapshot = message.swarmSnapshot
+  if (!snapshot || snapshot.members.length === 0) {
+    return ''
+  }
+  const parts = snapshot.members.map((member) => {
+    const title = member.anonymousLabel
+      ? `${member.label} (${member.anonymousLabel})`
+      : member.label
+    const body = member.text.trim() || '（无内容）'
+    const critique = member.critique?.trim()
+      ? `\n\n> 交叉质询：\n>\n${member.critique
+          .trim()
+          .split('\n')
+          .map((line) => `> ${line}`)
+          .join('\n')}`
+      : ''
+    return `### ${title}\n\n${body}${critique}`
+  })
+  return `\n<details>\n<summary>${translate('swarmSnapshotBanner', { count: String(snapshot.members.length) })}</summary>\n\n${parts.join('\n\n')}\n\n</details>\n`
+}
+
+const formatMarginDetails = (threads: MarginThread[]): string => {
+  if (threads.length === 0) {
+    return ''
+  }
+  const sections = threads.map((thread, index) => {
+    const quote = thread.anchor.quoteText
+      .split('\n')
+      .map((line) => `> ${line}`)
+      .join('\n')
+    const turns = thread.turns
+      .map((turn) => {
+        const who = translate(turn.role === 'user' ? 'exportRoleUser' : 'exportRoleAssistant')
+        return `**${who}**：${turn.content}`
+      })
+      .join('\n\n')
+    return `### ${translate('marginThreadExportTitle', { index: String(index + 1) })}\n\n${quote}\n\n${turns}`
+  })
+  return `\n<details>\n<summary>${translate('marginThreadsExportSummary', { count: String(threads.length) })}</summary>\n\n${sections.join('\n\n---\n\n')}\n\n</details>\n`
+}
+
+export const formatSessionMarkdown = (
+  title: string,
+  messages: Message[],
+  options: MarkdownExportOptions = {},
+  marginThreads: MarginThread[] = []
+): string => {
+  const threadsByHost = new Map<string, MarginThread[]>()
+  if (options.includeMarginThreads) {
+    for (const thread of marginThreads) {
+      const list = threadsByHost.get(thread.hostMessageId)
+      if (list) {
+        list.push(thread)
+      } else {
+        threadsByHost.set(thread.hostMessageId, [thread])
+      }
+    }
+  }
   const sections = messages.map((message) => {
     const text = message.role === 'user' ? message.content : replyText(message)
     if (!text.trim()) {
       return ''
     }
     const role = translate(message.role === 'user' ? 'exportRoleUser' : 'exportRoleAssistant')
-    return `## ${role}\n\n${text}\n`
+    let section = `## ${role}\n\n${text}\n`
+    if (message.role === 'assistant' && options.includeSwarmMembers) {
+      section += formatSwarmDetails(message)
+    }
+    if (message.role === 'assistant' && options.includeMarginThreads) {
+      section += formatMarginDetails(threadsByHost.get(message.id) ?? [])
+    }
+    return section
   })
   return [`# ${title || translate('untitledChat')}`, ...sections.filter(Boolean)].join('\n')
 }
@@ -69,10 +139,11 @@ export const downloadMessageMarkdown = (text: string): Promise<DownloadResult> =
   return downloadText(fileName(new Date(), firstHeading(content)), content)
 }
 
-/** 整段对话（当前分支）或整个会话（全部分支）；会话不在内存缓存时从本地库读取。 */
+/** 整段对话（当前分支）或整个会话（全部分支）；可选附带蜂群成员原始回答与页边旁注记录。 */
 export const downloadSessionMarkdown = async (
   id: string,
-  scope: MarkdownScope
+  scope: MarkdownScope,
+  options: MarkdownExportOptions = {}
 ): Promise<DownloadResult> => {
   const { sessionCache } = useChatStore.getState()
   const session: Session | undefined = Object.hasOwn(sessionCache, id)
@@ -82,5 +153,11 @@ export const downloadSessionMarkdown = async (
     throw new Error(`Session ${id} is missing from local storage`)
   }
   const messages = scope === 'branch' ? getVisibleMessages(session) : session.messages
-  return downloadText(fileName(new Date(), session.title), toMarkdown(session.title, messages))
+  const threads = options.includeMarginThreads
+    ? await db.loadMarginThreadsBySession(id).catch(() => [] as MarginThread[])
+    : []
+  return downloadText(
+    fileName(new Date(), session.title),
+    formatSessionMarkdown(session.title, messages, options, threads)
+  )
 }

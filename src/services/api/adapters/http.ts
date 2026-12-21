@@ -8,8 +8,15 @@ const readMetaVersion = (): string | null =>
       null)
     : null
 
-export const APP_VERSION = readMetaVersion() || '0.1.6'
+export const APP_VERSION = readMetaVersion() || '0.2.0'
 export const DEFAULT_USER_AGENT = `LightSeek/${APP_VERSION}`
+
+let preferRustForBrowserChannel: () => boolean = () => false
+
+/** 允许运行层控制浏览器直连通道（如 Qwen）在桌面端按开关统一路由到 Rust HTTP 通道 */
+export const setPreferRustForBrowserChannel = (resolver: () => boolean) => {
+  preferRustForBrowserChannel = resolver
+}
 
 /**
  * 桌面端由 Rust 侧发起请求，绕开 WebView 的跨域限制与浏览器 UA 限制。
@@ -23,9 +30,10 @@ export const rustFetch: HttpFetcher =
 /** 浏览器直连；声明了 browser 通道的厂商放行跨域，不必经过 Rust 侧 */
 const webFetch: HttpFetcher = globalThis.fetch.bind(globalThis)
 
-/** 按通道选择 fetcher */
+/** 按通道选择 fetcher（当桌面端开启 Qwen 安全通道时，browser 通道也统一走 rustFetch） */
 const selectFetcher = (channel: Channel, customFetcher?: HttpFetcher): HttpFetcher =>
-  customFetcher ?? (channel === 'browser' ? webFetch : rustFetch)
+  customFetcher ??
+  (channel === 'browser' && !preferRustForBrowserChannel() ? webFetch : rustFetch)
 
 export type ApiErrorKind =
   /** 非 2xx 响应 */
@@ -155,7 +163,7 @@ const ERROR_TEXT_PATTERNS: ReadonlyArray<readonly [TranslationMessage['key'], Re
   ['replyGoMissingSession', /MissingSessionID|missing\s+x-opencode-session|missing\s+session\s*id/i],
   [
     'replyGoEntitlementError',
-    /EntitlementError|entitlement|not\s+included\s+in\s+(your\s+)?(plan|subscription|go)|free\s+models?\s+(are\s+)?(not\s+available|only\s+available)/i,
+    /EntitlementError|entitlement|(not|isn't|is\s+not)\s+included\s+in\s+(your\s+)?(opencode\s+)?(plan|subscription|go)|free\s+models?\s+(are\s+)?(not\s+available|only\s+available)/i,
   ],
   [
     'replyGoQuotaExceeded',

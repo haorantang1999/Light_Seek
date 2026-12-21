@@ -226,7 +226,10 @@ const numberMessages = (messages: Message[]) => {
   return { ordered, ids }
 }
 
-export const toSessionFile = (original: Session, exportImage: ExportImage): SessionFile => {
+export const toSessionFileWithIdMap = (
+  original: Session,
+  exportImage: ExportImage
+): { file: SessionFile; idMap: Map<string, number> } => {
   const session = normalizeSession(original)
   const { ordered, ids } = numberMessages(session.messages)
   const id = (message: Message) => ids.get(message.id) ?? fail('backupInvalidBranches')
@@ -243,6 +246,31 @@ export const toSessionFile = (original: Session, exportImage: ExportImage): Sess
       parent_id: message.parentId ? (ids.get(message.parentId) ?? null) : null,
     }
     const reply = message.role === 'assistant' ? message : firstReply.get(message.id)
+    const extra: Partial<ChatMessage> =
+      message.role === 'assistant'
+        ? {
+            ...(message.providerId ? { provider_id: message.providerId } : {}),
+            ...(message.model !== undefined ? { model: message.model } : {}),
+            ...(message.swarmSnapshot ? { swarm_snapshot: message.swarmSnapshot } : {}),
+            ...(message.arenaGroupId ? { arena_group_id: message.arenaGroupId } : {}),
+            ...(message.arenaIndex !== undefined ? { arena_index: message.arenaIndex } : {}),
+            ...(message.arenaBlind !== undefined ? { arena_blind: message.arenaBlind } : {}),
+            ...(message.arenaLabel ? { arena_label: message.arenaLabel } : {}),
+            ...(message.arenaWinner !== undefined ? { arena_winner: message.arenaWinner } : {}),
+            ...(message.lensId ? { lens_id: message.lensId } : {}),
+          }
+        : {
+            ...(message.quotes && message.quotes.length > 0
+              ? {
+                  quotes: message.quotes.map((quote) => {
+                    const mapped = ids.get(quote.sourceMessageId)
+                    return mapped !== undefined
+                      ? { ...quote, sourceMessageId: String(mapped) }
+                      : quote
+                  }),
+                }
+              : {}),
+          }
     return {
       ...tree,
       role: message.role === 'user' ? 'USER' : 'ASSISTANT',
@@ -253,20 +281,28 @@ export const toSessionFile = (original: Session, exportImage: ExportImage): Sess
       inserted_at: iso(message.createdAt),
       fragments:
         message.role === 'user' ? userFragments(message, exportImage) : assistantFragments(message),
+      ...extra,
     }
   })
   const current = getVisibleMessages(session).at(-1)
   return {
-    id: session.id,
-    title: session.title || null,
-    pinned: false,
-    // 格式要求非空；空会话没有消息可指向，写 0。
-    current_message_id: current ? id(current) : 0,
-    inserted_at: iso(session.createdAt),
-    updated_at: iso(session.updatedAt),
-    messages,
+    idMap: ids,
+    file: {
+      id: session.id,
+      title: session.title || null,
+      pinned: false,
+      // 格式要求非空；空会话没有消息可指向，写 0。
+      current_message_id: current ? id(current) : 0,
+      inserted_at: iso(session.createdAt),
+      updated_at: iso(session.updatedAt),
+      ...(session.activeLensId ? { active_lens_id: session.activeLensId } : {}),
+      messages,
+    },
   }
 }
+
+export const toSessionFile = (original: Session, exportImage: ExportImage): SessionFile =>
+  toSessionFileWithIdMap(original, exportImage).file
 
 export const toIndexEntry = (file: SessionFile): SessionIndexEntry => ({
   id: file.id,

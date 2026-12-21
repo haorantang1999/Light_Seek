@@ -1,3 +1,8 @@
+.outer {
+  position: relative;
+  width: 100%;
+}
+
 .wrapper {
   --line-height: 24px;
   --input-padding-top: 12px;
@@ -220,7 +225,12 @@
 }
 
 @media not all and (min-width: 768px) {
-  .wrapper {
+  .outer {
+  position: relative;
+  width: 100%;
+}
+
+.wrapper {
     flex-shrink: 0;
     max-height: calc(var(--app-viewport-height, 100dvh) - 120px);
   }

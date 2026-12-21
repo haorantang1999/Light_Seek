@@ -1,9 +1,9 @@
 import { create } from 'zustand'
-import { getProvider, modelSupportsSearch, modelThinkingMode } from '../../../config/providers.js'
+import { modelSupportsSearch, modelThinkingMode } from '../../../config/providers.js'
 import { createId } from '../../../utils/id.js'
 import { ApiError } from '../../api/client.js'
 import type { ChatModel } from '../../api/types.js'
-import { useSettings } from '../../settings.js'
+import { defaultModelFor, useSettings } from '../../settings.js'
 import type * as db from '../db.js'
 import { settleReply } from '../reply.js'
 import {
@@ -77,8 +77,8 @@ export const runtimeState = {
 
 /** 当前模型：设置里选定的模型，未选时用当前提供方的默认值 */
 export const currentModel = (): ChatModel => {
-  const { providerId, model } = useSettings.getState()
-  return model ?? getProvider(providerId).defaultModel
+  const { providerId, model, fetchedModels } = useSettings.getState()
+  return model ?? defaultModelFor(providerId, fetchedModels)
 }
 
 export const sortSessions = (sessions: SessionSummary[]): SessionSummary[] =>
@@ -166,9 +166,10 @@ export const updateReply = (sessionId: string, reply: AssistantMessage): void =>
 
 /** 按当前开关创建回复：深度思考与内置搜索按当前模型能力判定 */
 export const createReply = (): AssistantMessage => {
-  const { thinking, search, providerId } = useSettings.getState()
+  const { thinking, search, providerId, fetchedModels } = useSettings.getState()
   const model = currentModel()
-  const thinkingMode = modelThinkingMode(providerId, model)
+  const fetched = fetchedModels[providerId]?.find((item) => item.id === model)
+  const thinkingMode = modelThinkingMode(providerId, model, fetched)
   return {
     id: createId(),
     role: 'assistant',

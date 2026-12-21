@@ -51,10 +51,19 @@ describe('property: provider & attachment capability matrix (exhaustive)', () =>
     for (const provider of PROVIDERS) {
       assert.equal(providerIds.has(provider.id), false, `duplicate provider ${provider.id}`)
       providerIds.add(provider.id)
-      assert.ok(
-        provider.models.some((model) => model.id === provider.defaultModel),
-        `${provider.id} default model must exist`
-      )
+      if (provider.models.length > 0) {
+        assert.ok(
+          provider.models.some((model) => model.id === provider.defaultModel),
+          `${provider.id} default model must exist`
+        )
+      } else {
+        assert.equal(
+          provider.defaultModel,
+          '',
+          `${provider.id} without presets must have empty defaultModel`
+        )
+        assert.ok(provider.modelsUrl, `${provider.id} without presets must define modelsUrl`)
+      }
       const modelIds = new Set(provider.models.map((model) => model.id))
       assert.equal(modelIds.size, provider.models.length, `${provider.id} duplicate model ids`)
       for (const effort of EFFORTS) {

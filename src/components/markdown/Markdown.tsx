@@ -3,6 +3,7 @@ import type { Source } from '../../services/chat/view.js'
 import { toMdAst } from '../../services/markdown/parse.js'
 import { useScrollToBottom } from '../messages/scrollContext.js'
 import { MarkdownAstRenderer } from './MarkdownAstRenderer.js'
+import { MarkdownContext, type MarkdownMessageContext } from './markdownContext.js'
 import { useThrottleMarkdownRender } from './useThrottleMarkdownRender.js'
 import './markdown.css'
 import './highlight.css'
@@ -18,6 +19,7 @@ export const Markdown = memo(function Markdown({
   className,
   disableLink,
   sources,
+  messageContext,
 }: {
   content: string
   loading: boolean
@@ -25,6 +27,7 @@ export const Markdown = memo(function Markdown({
   className?: string
   disableLink: boolean
   sources?: Source[]
+  messageContext?: MarkdownMessageContext
 }) {
   const scrollToBottom = useScrollToBottom()
   const throttledMarkdown = useThrottleMarkdownRender(content, loading)
@@ -32,13 +35,22 @@ export const Markdown = memo(function Markdown({
     () => (throttledMarkdown ? toMdAst(throttledMarkdown, { sources, disableLink }) : null),
     [throttledMarkdown, sources, disableLink]
   )
-  return ast ? (
+  if (!ast) {
+    return null
+  }
+  const rendered = (
     <MarkdownAstRenderer
       key={cacheKey}
       className={className}
       ast={ast}
       loading={loading}
+      headingPrefix={messageContext?.messageId}
       onUpdate={scrollToBottom}
     />
-  ) : null
+  )
+  return messageContext ? (
+    <MarkdownContext.Provider value={messageContext}>{rendered}</MarkdownContext.Provider>
+  ) : (
+    rendered
+  )
 })

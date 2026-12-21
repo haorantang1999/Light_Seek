@@ -6,10 +6,6 @@ export const swarmKeyOf = (sessionId: string | null): string => sessionId ?? 'ne
 
 /* ---------- 阵容弹窗 ---------- */
 
-/**
- * 阵容弹窗属于「某一个输入框」，记录它在哪个会话里打开：
- * 切换会话后弹窗不会再出现在别的会话里（旧实现是全局布尔值，会串到所有会话）。
- */
 type LineupState = { sessionKey: string | null }
 
 const useSwarmLineup = create<LineupState>(() => ({ sessionKey: null }))
@@ -26,7 +22,7 @@ export const useSwarmLineupOpen = (sessionKey: string): boolean =>
 /** stopped：用户中途停止，卡片保留已收到的部分内容 */
 export type SwarmCardStatus = 'pending' | 'streaming' | 'done' | 'error' | 'stopped'
 
-/** 成员卡片：卡内流式累积正文；结果不写入会话 */
+/** 成员卡片：卡内流式累积正文；汇总完成后随 swarmSnapshot 写入汇总消息落盘 */
 export type SwarmCard = {
   id: string
   providerId: string
@@ -39,11 +35,16 @@ export type SwarmCard = {
   thinking?: string
   /** 失败原因与主对话回复使用同一结构，展示时走同一套本地化文案 */
   error?: AssistantMessage['error']
+  /** 若开启第二轮交叉质询，记录其匿名编号（如「方案 A」）与质询意见 */
+  anonymousLabel?: string
+  critique?: string
 }
 
 export type SwarmRunStatus =
   | 'idle'
   | 'running'
+  /** 第二轮匿名交叉质询进行中 */
+  | 'critiquing'
   | 'aggregating'
   /** 汇总已写入主对话 */
   | 'done'
@@ -55,16 +56,14 @@ export type SwarmRunStatus =
 export type SwarmRun = {
   status: SwarmRunStatus
   task: string
+  hostMessageId?: string
+  crossCritique?: boolean
+  critiqueSkippedReason?: string
   cards: SwarmCard[]
 }
 
 const EMPTY_RUN: SwarmRun = { status: 'idle', task: '', cards: [] }
 
-/**
- * 运行状态按会话隔离：每个会话各自持有自己的蜂群进度。
- * 旧实现是一个全局单例，导致「不同的对话穿透」——在 A 会话发起的蜂群，
- * 切到 B 会话后卡片仍显示在 B 里，且 B 的收尾会关掉 A 的卡片。
- */
 type SwarmRunsState = { runs: Record<string, SwarmRun> }
 
 const useSwarmRuns = create<SwarmRunsState>(() => ({ runs: {} }))

@@ -41,6 +41,7 @@ const toUser = (message: ChatMessage): UserMessage => ({
   createdAt: time(message.inserted_at),
   content: message.fragments.map((item) => (item.type === 'REQUEST' ? item.content : '')).join(''),
   files: message.fragments.flatMap((item) => (item.type === 'FILE' ? item.files.map(toFile) : [])),
+  ...(message.quotes && message.quotes.length > 0 ? { quotes: message.quotes } : {}),
 })
 
 /** 归档不带原调用 ID，以消息和片段位置生成稳定 ID，调用与结果共用。 */
@@ -216,11 +217,19 @@ const toAssistant = (message: ChatMessage): AssistantMessage => {
     id,
     role: 'assistant',
     createdAt: time(message.inserted_at),
-    model: null,
+    model: message.model ?? null,
+    ...(message.provider_id ? { providerId: message.provider_id } : {}),
     thinking: message.thinking_enabled,
     search: message.search_enabled,
     prefix: false,
     status: replyStatus[message.status],
+    ...(message.swarm_snapshot ? { swarmSnapshot: message.swarm_snapshot } : {}),
+    ...(message.arena_group_id ? { arenaGroupId: message.arena_group_id } : {}),
+    ...(message.arena_index !== undefined ? { arenaIndex: message.arena_index } : {}),
+    ...(message.arena_blind !== undefined ? { arenaBlind: message.arena_blind } : {}),
+    ...(message.arena_label ? { arenaLabel: message.arena_label } : {}),
+    ...(message.arena_winner !== undefined ? { arenaWinner: message.arena_winner } : {}),
+    ...(message.lens_id ? { lensId: message.lens_id } : {}),
     // 拒绝回复丢弃模型正文和思考，保留模板提示与工具步骤。
     ...(refused ? { stopReason: 'refusal' as const } : {}),
     blocks: refused
@@ -278,6 +287,7 @@ export const toLocalSession = (file: SessionFile): LocalSession => {
     title: file.title ?? '',
     createdAt: time(file.inserted_at),
     updatedAt: time(file.updated_at),
+    ...(file.active_lens_id ? { activeLensId: file.active_lens_id } : {}),
     ...buildTree(file),
   }
   const images = new Map<string, string>()

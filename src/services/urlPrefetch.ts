@@ -1,5 +1,6 @@
 import { rustFetch } from './api/adapters/http.js'
 import type { HttpFetcher } from './api/adapters/types.js'
+import { invokeTauri, isTauriDesktop } from './tauriBridge.js'
 
 const MAX_URLS_PER_MESSAGE = 3
 const MAX_CHARS_PER_URL = 12000
@@ -238,8 +239,35 @@ const fetchTextWithTimeout = async (
   url: string,
   headers: Record<string, string>,
   signal: AbortSignal | undefined,
-  fetcher: HttpFetcher
+  fetcher?: HttpFetcher
 ): Promise<{ ok: boolean; contentType: string; text: string }> => {
+  // 桌面端默认走专用 Rust 命令 fetch_public_url（含 SSRF + DNS 解析二次 IP 校验 + 重定向逐跳校验），
+  // 从而可将 frontend http:default 权限白名单严格收紧回 6 家官方 API 域名。
+  if (!fetcher && isTauriDesktop()) {
+    if (signal?.aborted) {
+      return { ok: false, contentType: '', text: '' }
+    }
+    try {
+      const res = await invokeTauri<{
+        ok: boolean
+        status: number
+        content_type: string
+        text: string
+      }>('fetch_public_url', { url, headers })
+      if (!res.ok) {
+        return { ok: false, contentType: '', text: '' }
+      }
+      return {
+        ok: true,
+        contentType: res.content_type ?? '',
+        text: res.text.length > MAX_RAW_BYTES ? res.text.slice(0, MAX_RAW_BYTES) : res.text,
+      }
+    } catch {
+      return { ok: false, contentType: '', text: '' }
+    }
+  }
+
+  const activeFetcher = fetcher ?? rustFetch
   const ac = new AbortController()
   const onAbort = () => ac.abort()
   if (signal) {
@@ -250,7 +278,7 @@ const fetchTextWithTimeout = async (
   }
   const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS)
   try {
-    const response = await fetcher(url, {
+    const response = await activeFetcher(url, {
       method: 'GET',
       headers,
       signal: ac.signal,
@@ -280,7 +308,7 @@ const fetchGitHubRepoSummary = async (
   url: string,
   ref: GitHubRepoRef,
   signal: AbortSignal | undefined,
-  fetcher: HttpFetcher
+  fetcher?: HttpFetcher
 ): Promise<string | null> => {
   const apiRes = await fetchTextWithTimeout(
     `https://api.github.com/repos/${ref.owner}/${ref.repo}`,
@@ -352,7 +380,7 @@ const fetchGitHubRepoSummary = async (
 const fetchSingleUrl = async (
   url: string,
   signal: AbortSignal | undefined,
-  fetcher: HttpFetcher
+  fetcher?: HttpFetcher
 ): Promise<string | null> => {
   const gh = parseGitHubRepoUrl(url)
   if (gh) {
@@ -399,7 +427,7 @@ const fetchSingleUrl = async (
 export const prefetchUrlsContext = async (
   userText: string,
   signal?: AbortSignal,
-  fetcher: HttpFetcher = rustFetch
+  fetcher?: HttpFetcher
 ): Promise<string> => {
   const urls = extractUrls(userText)
   if (urls.length === 0) {

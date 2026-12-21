@@ -1,0 +1,39 @@
+.toolbar {
+  position: fixed;
+  z-index: 650;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-base);
+  box-shadow: var(--dsw-shadow-lv3);
+  transform: translate(-50%, -100%);
+  user-select: none;
+}
+
+.btn {
+  height: 26px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-brand-text);
+  }
+}
+
+.divider {
+  width: 1px;
+  height: 14px;
+  background: var(--dsw-alias-border-l2);
+}

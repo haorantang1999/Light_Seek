@@ -31,11 +31,15 @@ export type ModelSpec = {
   output: number
   inputModalities: InputModality[]
   thinking: ThinkingMode
+  /** Anthropic Messages 思考协议形态：adaptive（Claude 4.6/5.x）或 budget（budget_tokens） */
+  thinkingApi?: 'adaptive' | 'budget'
   effortSupport?: Effort[]
+  /** 服务端声明支持的具体 effort 档位（如 low/medium/high/xhigh/max） */
+  effortValues?: string[]
   search: SearchMode
   tools: boolean
   /** 多协议厂商（如 OpenCode Go）按模型推荐的协议路由 */
-  recommendedApi?: 'anthropic' | 'openai'
+  recommendedApi?: 'anthropic' | 'openai' | 'responses' | 'gemini'
   price?: {
     input: number
     output: number

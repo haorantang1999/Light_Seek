@@ -12,14 +12,25 @@ import {
   toFileBlocks,
   toRequestMessages,
 } from '../reply.js'
-import { MANAGER_SYSTEM, managerInput, type SwarmRoster } from '../swarm.js'
+import {
+  buildAnonymousCritiquePlan,
+  CRITIQUE_SYSTEM,
+  MANAGER_SYSTEM,
+  managerInput,
+  type SwarmRoster,
+} from '../swarm.js'
 import {
   closeSwarmRun,
   setSwarmRun,
   type SwarmCard,
   type SwarmRunStatus,
 } from '../swarmState.js'
-import type { AssistantMessage, UserMessage } from '../types.js'
+import type {
+  AssistantMessage,
+  SwarmSnapshot,
+  SwarmSnapshotMember,
+  UserMessage,
+} from '../types.js'
 import {
   inlineLoader,
   inlineUser,
@@ -40,9 +51,26 @@ import { applyStreamTitle, triggerFallbackTitle } from './titleService.js'
 
 const { setState: set } = useChatStore
 
+const toSnapshotMembers = (cards: SwarmCard[]): SwarmSnapshotMember[] =>
+  cards.map((card) => ({
+    id: card.id,
+    providerId: card.providerId,
+    model: card.model,
+    label: card.label,
+    status: card.status === 'done' ? 'done' : card.status === 'error' ? 'error' : 'stopped',
+    text: card.text,
+    ...(card.thinking ? { thinking: card.thinking } : {}),
+    ...(card.error ? { error: card.error } : {}),
+    ...(card.anonymousLabel ? { anonymousLabel: card.anonymousLabel } : {}),
+    ...(card.critique ? { critique: card.critique } : {}),
+  }))
+
 /**
- * 蜂群轮：同一个 prompt 发给每个成员各自完整回答（只活在本轮卡片里，不写入会话），
- * 全部结束后由主导模型汇总，汇总写入这条回复，随后卡片关闭。
+ * 蜂群 v2 状态机：
+ * Round1_Draft（并发初稿）
+ *   → 若开启 crossCritique 且至少 2 名成员完成 → Round2_Critique（匿名方案 A/B/C 交叉质询）
+ *   → 仅 1 名成员完成时自动降级跳过第二轮并记录提示
+ *   → Synthesizing（主导模型结合初稿+质询清单裁决汇总，并将完整 swarmSnapshot 写入汇总消息落盘）
  */
 export const runSwarm = async (
   sessionId: string,
@@ -99,8 +127,16 @@ export const runSwarm = async (
     text: '',
   }))
   let runStatus: SwarmRunStatus = 'running'
+  let critiqueSkippedReason: string | undefined
   const publish = () =>
-    setSwarmRun(sessionId, { status: runStatus, task: question.content, cards: [...cards] })
+    setSwarmRun(sessionId, {
+      status: runStatus,
+      task: question.content,
+      hostMessageId: reply.id,
+      crossCritique: roster.crossCritique,
+      critiqueSkippedReason,
+      cards: [...cards],
+    })
   publish()
 
   let frame = 0
@@ -125,6 +161,16 @@ export const runSwarm = async (
     return sharedUrlContextPromise
   }
 
+  const buildSnapshot = (): SwarmSnapshot => ({
+    task: question.content,
+    managerProvider: roster.managerProvider,
+    managerModel: roster.managerModel,
+    ...(roster.crossCritique ? { crossCritique: true } : {}),
+    ...(critiqueSkippedReason ? { critiqueSkippedReason } : {}),
+    members: toSnapshotMembers(cards),
+    createdAt: Date.now(),
+  })
+
   let finalReply = reply
   try {
     const answers = await Promise.all(
@@ -132,6 +178,7 @@ export const runSwarm = async (
         let draft: AssistantMessage = {
           ...createReply(),
           model: member.model,
+          providerId: member.providerId,
           thinking: false,
           search: false,
           prefix: false,
@@ -183,68 +230,151 @@ export const runSwarm = async (
         }
         schedule()
         return {
+          memberIndex: index,
           name: cards[index].label,
           model: member.model,
           text: cards[index].text,
           // 失败或中途停止的成员只有部分内容，汇总时必须让主导模型知道
           incomplete: cards[index].status !== 'done',
+          anonymousLabel: undefined as string | undefined,
+          critique: undefined as string | undefined,
         }
       })
     )
 
     if (controller.signal.aborted) {
       runStatus = 'stopped'
-      finalReply = settleReply(reply, 'stopped', Date.now())
+      finalReply = settleReply({ ...reply, swarmSnapshot: buildSnapshot() }, 'stopped', Date.now())
       publish()
     } else if (!answers.some((answer) => answer.text.trim())) {
       runStatus = 'failed'
       finalReply = settleReply(
-        reply,
+        { ...reply, swarmSnapshot: buildSnapshot() },
         'error',
         Date.now(),
         toReplyError(new ApiError('protocol', { key: 'swarmAllFailed' }))
       )
       publish()
     } else {
-      runStatus = 'aggregating'
-      publish()
-      try {
-        const prepared = await prepareFor(roster.managerProvider, roster.managerModel)
-        const text = await completeOnce(
-          MANAGER_SYSTEM,
-          managerInput(question.content, answers),
-          controller.signal,
-          effort,
-          {
-            model: roster.managerModel,
-            files: toFileBlocks(prepared.question.files),
-            providerId: roster.managerProvider,
-            apiKey: apiKeys[roster.managerProvider] ?? '',
-            sessionId: `swarm:${sessionId}:manager`,
-            purpose: 'swarm_manager',
-          }
+      // 可选第二轮：匿名交叉质询（需至少 2 个成员在首轮成功）
+      if (roster.crossCritique && !controller.signal.aborted) {
+        const plan = buildAnonymousCritiquePlan(
+          question.content,
+          answers.map((answer) => ({
+            memberIndex: answer.memberIndex,
+            text: answer.text,
+            done: !answer.incomplete,
+          }))
         )
-        if (!text.trim()) {
-          throw new ApiError('protocol', { key: 'swarmSummaryEmpty' })
+        if (plan.entries.length < 2) {
+          critiqueSkippedReason = 'only_one_succeeded'
+          publish()
+        } else {
+          runStatus = 'critiquing'
+          for (const entry of plan.entries) {
+            cards[entry.memberIndex] = {
+              ...cards[entry.memberIndex],
+              anonymousLabel: entry.anonymousLabel,
+            }
+            answers[entry.memberIndex].anonymousLabel = entry.anonymousLabel
+          }
+          publish()
+          await Promise.all(
+            plan.entries.map(async (entry) => {
+              const member = roster.members[entry.memberIndex]
+              try {
+                const critique = await completeOnce(
+                  CRITIQUE_SYSTEM,
+                  plan.promptForMember(entry.memberIndex),
+                  controller.signal,
+                  'low',
+                  {
+                    model: member.model,
+                    providerId: member.providerId,
+                    apiKey: apiKeys[member.providerId] ?? '',
+                    sessionId: `swarm:${sessionId}:critique:${entry.memberIndex}`,
+                    purpose: 'swarm_member',
+                  }
+                )
+                if (critique.trim()) {
+                  cards[entry.memberIndex] = {
+                    ...cards[entry.memberIndex],
+                    critique: critique.trim(),
+                  }
+                  answers[entry.memberIndex].critique = critique.trim()
+                  schedule()
+                }
+              } catch {
+                // 单成员质询失败不阻断最终汇总
+              }
+            })
+          )
         }
+      }
+
+      if (controller.signal.aborted) {
+        runStatus = 'stopped'
         finalReply = settleReply(
-          { ...reply, blocks: [{ type: 'text', text }], stopReason: 'end_turn' },
-          'done',
+          { ...reply, swarmSnapshot: buildSnapshot() },
+          'stopped',
           Date.now()
         )
-        runStatus = 'done'
-        // 汇总已经写进主对话，成员卡片没有继续停留的必要
-        closeSwarmRun(sessionId)
-      } catch (error) {
-        if (controller.signal.aborted) {
-          runStatus = 'stopped'
-          finalReply = settleReply(reply, 'stopped', Date.now())
-        } else {
-          // 汇总失败时保留成员卡片：成员的回答是这一轮唯一的产出，不能跟着一起消失
-          runStatus = 'failed'
-          finalReply = settleReply(reply, 'error', Date.now(), toReplyError(error))
-        }
         publish()
+      } else {
+        runStatus = 'aggregating'
+        publish()
+        try {
+          const prepared = await prepareFor(roster.managerProvider, roster.managerModel)
+          const text = await completeOnce(
+            MANAGER_SYSTEM,
+            managerInput(question.content, answers),
+            controller.signal,
+            effort,
+            {
+              model: roster.managerModel,
+              files: toFileBlocks(prepared.question.files),
+              providerId: roster.managerProvider,
+              apiKey: apiKeys[roster.managerProvider] ?? '',
+              sessionId: `swarm:${sessionId}:manager`,
+              purpose: 'swarm_manager',
+            }
+          )
+          if (!text.trim()) {
+            throw new ApiError('protocol', { key: 'swarmSummaryEmpty' })
+          }
+          finalReply = settleReply(
+            {
+              ...reply,
+              blocks: [{ type: 'text', text }],
+              stopReason: 'end_turn',
+              swarmSnapshot: buildSnapshot(),
+            },
+            'done',
+            Date.now()
+          )
+          runStatus = 'done'
+          // 汇总与完整成员快照均已落盘主对话，实时浮层可关闭，用户随时在汇总消息顶部展开回看或扶正为分支
+          closeSwarmRun(sessionId)
+        } catch (error) {
+          if (controller.signal.aborted) {
+            runStatus = 'stopped'
+            finalReply = settleReply(
+              { ...reply, swarmSnapshot: buildSnapshot() },
+              'stopped',
+              Date.now()
+            )
+          } else {
+            // 汇总失败时保留成员卡片并落盘快照
+            runStatus = 'failed'
+            finalReply = settleReply(
+              { ...reply, swarmSnapshot: buildSnapshot() },
+              'error',
+              Date.now(),
+              toReplyError(error)
+            )
+          }
+          publish()
+        }
       }
     }
     updateReply(sessionId, finalReply)
@@ -254,8 +384,8 @@ export const runSwarm = async (
     updateReply(
       sessionId,
       controller.signal.aborted
-        ? settleReply(reply, 'stopped', Date.now())
-        : settleReply(reply, 'error', Date.now(), {
+        ? settleReply({ ...reply, swarmSnapshot: buildSnapshot() }, 'stopped', Date.now())
+        : settleReply({ ...reply, swarmSnapshot: buildSnapshot() }, 'error', Date.now(), {
             kind: 'upload',
             message: '',
             localMessage: describeUploadError(error),

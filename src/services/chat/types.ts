@@ -37,11 +37,110 @@ type MessageBranch = {
   selectedChildId?: string
 }
 
+export type QuoteItem = {
+  id: string
+  sessionId: string
+  sourceMessageId: string
+  sourceRole: 'user' | 'assistant'
+  sourceLabel?: string
+  text: string
+  language?: string
+  lineRange?: [number, number]
+  createdAt: number
+}
+
+export interface MarginAnchor {
+  quoteText: string
+  prefixContext?: string
+  suffixContext?: string
+  codeBlockIndex?: number
+  lineRange?: [number, number]
+}
+
+export interface MarginTurn {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  reasoningContent?: string
+  providerId?: string
+  model?: string
+  status: 'streaming' | 'completed' | 'stopped' | 'error'
+  error?: AssistantMessage['error']
+  createdAt: number
+}
+
+export interface MarginThread {
+  id: string
+  sessionId: string
+  hostMessageId: string
+  anchor: MarginAnchor
+  turns: MarginTurn[]
+  mergedToMessageId?: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface ChatLens {
+  id: string
+  slashCommand: string
+  name: string
+  icon?: string
+  instructionPatch: string
+  preferredProviderId?: string
+  preferredModelId?: string
+  thinkingEffort?: 'low' | 'medium' | 'high' | 'max'
+  searchEnabled?: boolean
+  builtin?: boolean
+}
+
+export type SwarmSnapshotMember = {
+  id: string
+  providerId: string
+  model: string
+  label: string
+  status: 'done' | 'error' | 'stopped'
+  text: string
+  thinking?: string
+  error?: AssistantMessage['error']
+  anonymousLabel?: string
+  critique?: string
+}
+
+export type SwarmSnapshot = {
+  task: string
+  managerProvider: string
+  managerModel: string
+  crossCritique?: boolean
+  critiqueSkippedReason?: string
+  members: SwarmSnapshotMember[]
+  createdAt: number
+}
+
+export type SearchEntry = {
+  /** `${sessionId}:${messageId}` */
+  messageKey: string
+  sessionId: string
+  sessionTitle: string
+  messageId: string
+  role: 'user' | 'assistant'
+  text: string
+  codeText: string
+  attachmentNames: string[]
+  providerId?: string
+  model?: string
+  hasCode: boolean
+  ancestorPath: string[]
+  createdAt: number
+  updatedAt: number
+}
+
 export type UserMessage = MessageBranch & {
   id: string
   role: 'user'
   content: string
   files: FileAttachment[]
+  /** 发送时挂载的跨消息引用条目（UI 渲染可折叠引用卡片，请求时自动拼接结构化引用前缀） */
+  quotes?: QuoteItem[]
   createdAt: number
 }
 
@@ -99,6 +198,16 @@ export type AssistantMessage = MessageBranch & {
   stopDetails?: StopDetails
   /** 最近一次请求的用量，续写后更新 */
   usage?: MessageUsage
+  /** 蜂群模式主导汇总消息附带的成员原始回答与交叉质询快照 */
+  swarmSnapshot?: SwarmSnapshot
+  /** Arena 并排对比组 ID 与槽位信息 */
+  arenaGroupId?: string
+  arenaIndex?: number
+  arenaBlind?: boolean
+  arenaLabel?: string
+  arenaWinner?: boolean
+  /** 本条回复生成时应用的对话透镜 ID */
+  lensId?: string
   error?: {
     /** upload：发送前补传附件失败，请求没有发出 */
     kind: ApiErrorKind | 'upload'
@@ -121,6 +230,8 @@ export type Session = {
   messages: Message[]
   /** undefined 表示线性消息列表；null 表示空会话。 */
   rootMessageId?: string | null
+  /** 会话级当前激活的对话透镜 ID */
+  activeLensId?: string
 }
 
 /** 会话列表元数据；消息只在打开会话时加载。 */

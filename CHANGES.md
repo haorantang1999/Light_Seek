@@ -254,3 +254,49 @@ Rust 侧的 reqwest 默认只读环境变量，不读 Windows 系统代理设置
   - Qwen：OpenAI 兼容通道在开启智能搜索时下发 `enable_search: true`（按模型能力保守判断，避开 omni/realtime 等不支持模型）；
   - 输入框的「智能搜索」「深度思考」开关改为按当前模型能力显示（`modelSupportsSearch()` / `modelThinkingMode()`）。
 - **pause_turn**：`StopReason` 与事件解析接受 Anthropic/MiniMax 的 `pause_turn`，避免收尾事件被丢弃。
+
+## 十一、第四批：v0.1.5–v0.1.6 三接缝重构、能力补齐与 OpenCode Go 多协议（2026-12-15–2026-12-21）
+
+- **三接缝架构重构（Phase 0–3 全部落地）**：
+  - 接缝 1（协议适配）：拆出 `src/types/common.ts` 打破类型环，将多厂商 HTTP/协议逻辑迁入 `src/services/api/adapters/{anthropic,openai-compatible,openai-responses,gemini,opencode-go,http,index,types}.ts`，`client.ts` 收敛为薄 facade；`ModelSpec` 成为模型能力单一真源。
+  - 接缝 2（中性事件）：新增 `src/services/api/events.ts`（`ChatEvent`），`reply.ts` 与运行时统一消费中性事件，DeepSeek 身份系统提示与扩展字段收口到 DeepSeek 通道。
+  - 接缝 3（会话运行时）：将 1500 行 `store.ts` 拆分为 `src/services/chat/runtime/{state,requestPrep,streamRunner,swarmRunner,sessionPersistence,titleService}.ts`，`store.ts` 保留全部既有导出作为兼容 facade。
+- **跨厂商能力补齐与安全修复**：
+  - `src/services/pdfText.ts`：引入 `pdfjs-dist`（legacy ESM + 内联 worker），为 Qwen OpenAI 通道及不支持原生 PDF 的模型提供客户端 PDF 正文抽取。
+  - `src/services/urlPrefetch.ts`：为非 DeepSeek 厂商补齐公网 URL 正文预抓取（含 GitHub 仓库/README 提取），并内置严格 SSRF 防护（拦截环回、私网、链路本地、IPv6 映射地址与 `.localhost`/`.local`）。
+  - 补齐预置与拉取模型的视觉/PDF 模态标注，发送前通过 `requestPrep.ts` 统一本地拦截；修复蜂群跨厂商 DeepSeek Files API 上传与跨模型附件缓存隔离；补齐非 DeepSeek / `deepseek-v4-pro` / 蜂群自动标题回退。
+  - 修复设置页 API Key 入口分组错误、窄屏输入框工具栏重叠溢出，并在 `tauri.conf.json` 关闭 `dragDropEnabled` 恢复 WebView2 原生文件拖拽上传。
+- **OpenCode Go (Beta) 实验性 BYOK 接入与多协议完善（2026-12-21）**：
+  - 移除易过期的硬编码预置模型，改为公开 `/v1/models` 动态拉取并持久化元数据到 `chat-demo:fetched-models`；Key 校验改为优先 `GET /v1/usage`（403/404 回退实时拉取模型校验），保存 Key 或首次切入时自动同步目录。
+  - 补齐 **OpenAI Responses API**（`/openai/v1/responses`）与 **Google Gemini**（`/google/v1beta/models/{model}:streamGenerateContent?alt=sse` / `:generateContent`）协议适配器，并放行 Go 目录中启用的零额度/贡献者对话模型，覆盖全部 32 个对话模型（仅剔除 5 个 decision 与 3 个 embedding）。
+  - 修正 OpenCode Go Anthropic 路由的思考参数：Claude 4.6/5.x 走 `thinking: { type: "adaptive" }` + `output_config.effort`（关闭思考时不发 `effort`），Qwen/MiniMax 等走 `thinking: { type: "enabled", budget_tokens }`。
+- **自动化验证体系**：新增零依赖 `node --test` 套件（`tests/*.test.ts`，64 项）与 510 状态穷尽模型检查（`verify/attachment-policy.check.mjs` + `verify/mutate.mjs`）。
+
+## 十二、第五批：v0.2.0 纯 Chat 深度增强、桌面原生安全加固与微渲染沙盒（2026-12-21）
+
+完整落地 [`技术增强规格书.md`](./技术增强规格书.md) 四大模块（Phase A–C），严格坚持零后端、本地优先、不做 Agent 任务编排的产品边界：
+
+- **模块一：阅读流与局部深度追问**
+  - **划词页边旁注追问（Inline Margin Thread）**：助手气泡选区弹出浮动操作条（旁注追问 / 加入引用 / 复制），在统一右侧抽屉中展开独立流式线程（思考强度默认降一档，存入 IndexedDB `marginThreads`，未合并前主线上下文严格零污染），支持一键「并入主线（Merge to Main）」合成为正式 `User -> Assistant` 节点。
+  - **跨消息多片段引用托盘（Quote Tray）**：支持跨回复收集最多 8 条划词或代码块行号片段，发请求时自动序列化为 `<quoted_context>` 前缀而不污染原存储正文。
+  - **智能浮动大纲（Auto Minimap / TOC）**：当对话超 2.5 倍视口高度或单条回复含 `>= 3` 级标题时，右侧自动出现不遮挡文字的极简刻度轨与悬停大纲卡，支持跨分支跳转。
+- **模块二：多分支消息树 × 蜂群 v2 深化**
+  - **蜂群快照落库与「扶正为分支」**：汇总消息持久化 `swarmSnapshot`（可随时折叠展开复盘）；每张已完成成员卡支持一键转为同父兄弟分支，真实保留原 `providerId`/`model` 以确保后续续写路由准确。
+  - **可选第二轮匿名交叉质询（Cross-Critique）**：开启后将第一轮成功初稿脱敏为 `方案 A/B/C` 并行互评（单成员成功时自动降级跳过并记录原因），主导模型结合初稿与质询清单完成最终裁决。
+  - **带完整历史的并排盲测竞技场（Split-Pane Arena）**：一次提问并发驱动 2–3 个模型（完整携带多轮分支历史与共享附件/URL 预抓取缓存），支持匿名盲测掩码（`候选 A/B/C`）、双栏/三栏同步滚动与单栏中止；选定胜出栏后揭晓模型并锁定主线，其余栏自然保留为兄弟历史分支。
+  - **同父兄弟分支 Diff 对比弹窗**：内置零依赖 LCS 行级 + 词级差异算法（`src/utils/diff.ts`），支持并排与行内视图快速对比不同模型或重生成版本的差异。
+- **模块三：Tauri 2 桌面原生体验与安全加固**
+  - **系统凭据管理器加密存储 API Key**：Rust `keyring`（Windows Credential Manager，`com.lightseek.desktop`）接管桌面端密钥存储，启动自动迁移旧版 `localStorage` 明文 Key 并回读校验（任意失败绝不误删原配置），前端一律显示 12 位固定长度掩码（`••••••••••••`）。
+  - **全局快捷键悬浮快问小窗**：接入 `tauri-plugin-global-shortcut`（默认 `Alt+Space`，设置页可自定义快捷键与默认模型），预创建无边框置顶 `quick-ask` 小窗（`?mode=quick-ask`），支持手动确认剪贴板胶囊、流式快答与一键转入主窗口新建会话。
+  - **全分支本地全文秒搜（`Ctrl+K`）**：新增 `searchEntries` 增量索引与启动空闲惰性回填（每批 10 会话），支持中文双字/英文词搜索与厂商/含代码/时间过滤；命中非活跃隐藏分支时自动逐层拨正祖先选择指针并高亮滚动定位。
+  - **`/slash` 对话透镜（Chat Lenses）**：内置 `/concise`、`/devil`、`/review`、`/bilingual` 与自定义透镜，通过 `composeSystemPrompt` 保证 DeepSeek 官方身份 `SYSTEM_PROMPT` 严格隔离不泄漏至其他厂商。
+  - **网络与渲染防线收紧**：公网 URL 预抓取在桌面端下沉至 Rust 命令 `fetch_public_url`（静态 SSRF + DNS 二次 IP 校验 + `resolve_to_addrs` 防重绑定 + 手动重定向逐跳复验 + 8s/512KB 上限）；`tauri.conf.json` 启用严格非空 `CSP`；`capabilities/default.json` HTTP 放行收紧为 6 家官方厂商域名白名单；新增 Qwen 桌面端可选走 Rust HTTP 通道开关。
+- **模块四：只读微渲染沙盒与增强 Markdown**
+  - 抽象统一右侧抽屉 `RightUtilityDrawer`（搜索来源 / 页边旁注 / 沙盒预览三合一互斥）。
+  - HTML/SVG 代码块支持一键预览至 `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer">`（严禁 `allow-same-origin`），默认注入零外网 CSP，支持桌面/移动端视口切换、重载、全屏与显式勾选放行静态 HTTPS CDN；小尺寸 SVG 支持气泡内联渲染与 SVG/PNG 导出。
+  - GFM 表格新增悬停工具条（复制 TSV / 导出带 UTF-8 BOM 的 RFC 4180 CSV / 复制 Markdown）；代码块新增行号栏（>5 行，点击 / `Shift+点击` 选行一键加入引用托盘）与 `diff` 代码块行高亮及「仅复制变更后代码」。
+- **存储、归档与测试升级**
+  - IndexedDB 升级至 `DB_VERSION = 12`（非破坏新增 `marginThreads`、`searchEntries`、`marginThreadsStaging`），ZIP 归档升级至 `EXPORT_FORMAT_VERSION = 4`（新增 `margin_threads.json` 及 `swarmSnapshot`/引用/透镜/Arena 字段，支持消息 ID 重映射，完全向下兼容 v1–v3），Markdown 导出支持勾选附带蜂群成员与旁注 `<details>`。
+  - 新增 4 套自动化测试（`tests/swarm2-and-arena.test.ts`、`tests/margin-and-quotes.test.ts`、`tests/search-and-sandbox.test.ts`、`tests/security-migration.test.ts`）与 Rust SSRF 单测，全量验证达到 **84 项前端测试 + 2 项 Rust 测试 + 510 状态穷尽检查** 全部通过。
+
+

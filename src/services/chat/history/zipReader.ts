@@ -7,7 +7,7 @@ const INFLATE_CHUNK_BYTES = 8 * 1024
 
 type ReadWindow = { start: number; bytes: Uint8Array<ArrayBuffer> }
 // 会话 JSON 和图片可能分处两段，分别保留最近的读窗口。
-const fileWindows = new WeakMap<File, ReadWindow[]>()
+const fileWindows = new WeakMap<Blob, ReadWindow[]>()
 
 /** ZIP 结构损坏或使用了不支持的特性 */
 export class ArchiveError extends Error {
@@ -22,7 +22,7 @@ const invalid = (): never => {
 }
 
 /** 本地文件头签名 PK\x03\x04，用于在解析前区分 ZIP 与其他文件。 */
-export const isZipFile = async (file: File) => {
+export const isZipFile = async (file: Blob) => {
   if (file.size < 4) {
     return false
   }
@@ -44,7 +44,7 @@ const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
   return crc >>> 0
 })
 
-const readBytes = async (file: File, start: number, length: number) => {
+const readBytes = async (file: Blob, start: number, length: number) => {
   if (start < 0 || length < 0 || start + length > file.size) {
     invalid()
   }
@@ -134,9 +134,9 @@ type Entry = {
 }
 
 type Directory = { entries: Entry[]; offset: number }
-const directories = new WeakMap<File, Directory>()
+const directories = new WeakMap<Blob, Directory>()
 
-const readDirectory = async (file: File): Promise<Directory> => {
+const readDirectory = async (file: Blob): Promise<Directory> => {
   const cached = directories.get(file)
   if (cached) {
     return cached
@@ -234,7 +234,7 @@ const readDirectory = async (file: File): Promise<Directory> => {
   return directory
 }
 
-const checkDataDescriptor = async (file: File, entry: Entry, end: number, boundary: number) => {
+const checkDataDescriptor = async (file: Blob, entry: Entry, end: number, boundary: number) => {
   if (!(entry.flags & 8)) {
     return
   }
@@ -253,7 +253,7 @@ const checkDataDescriptor = async (file: File, entry: Entry, end: number, bounda
   }
 }
 
-const readEntryOffset = async (file: File, entry: Entry, boundary: number) => {
+const readEntryOffset = async (file: Blob, entry: Entry, boundary: number) => {
   if (entry.offset + 30 > boundary) {
     invalid()
   }
@@ -301,7 +301,7 @@ export type ArchiveEntry = {
  * 按物理顺序枚举文件，校验并跳过目录。各文件可按需逐块读取并校验 CRC。
  * 数据块可能共享读窗口，请勿修改。
  */
-export async function* readArchive(file: File): AsyncGenerator<ArchiveEntry> {
+export async function* readArchive(file: Blob): AsyncGenerator<ArchiveEntry> {
   const directory = await readDirectory(file)
   for (const [index, entry] of directory.entries.entries()) {
     const boundary = directory.entries[index + 1]?.offset ?? directory.offset

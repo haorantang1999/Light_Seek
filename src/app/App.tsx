@@ -1,36 +1,47 @@
 import { useEffect } from 'react'
 import { useTranslate } from '../i18n/index.js'
-import { useSettings } from '../services/settings.js'
-import { useIsMobile, useMobileViewport, usePreventPageScroll } from './viewport.js'
+import { onUploadNotice } from '../services/attachments.js'
+import { useSessionMarginThreads } from '../services/chat/marginThreads.js'
 import {
   bindChatPersistence,
+  handoffQuickAskToSession,
   initChat,
   retrySaveSessions,
   selectSession,
   useChatStore,
 } from '../services/chat/store.js'
-import { SearchPanel } from '../components/search/SearchPanel.js'
-import { closeSearchPanel } from '../components/search/searchPanelState.js'
-import { SessionView } from '../components/session/SessionView.js'
-import { MobileHeader } from '../components/session/MobileHeader.js'
-import { Welcome } from '../components/session/Welcome.js'
-import { ensureApiKey } from '../components/settings/settingsDialogState.js'
-import { SettingsDialog } from '../components/settings/SettingsDialog.js'
+import { useSettings } from '../services/settings.js'
+import { initDesktopKeyring } from '../services/keyring.js'
+import { listenTauriEvent } from '../services/tauriBridge.js'
+import { stopReadAloud } from '../services/speech/readAloud.js'
+import { Button } from '../components/base/Button.js'
 import { Toast } from '../components/base/Toast.js'
 import { showToast } from '../components/base/toastState.js'
-import { onUploadNotice } from '../services/attachments.js'
-import { Button } from '../components/base/Button.js'
-import { stopReadAloud } from '../services/speech/readAloud.js'
+import { resetRightDrawerForSession } from '../components/drawer/drawerState.js'
+import { MarginThreadPanel } from '../components/drawer/MarginThreadPanel.js'
+import { RightUtilityDrawer } from '../components/drawer/RightUtilityDrawer.js'
+import { CommandPaletteModal } from '../components/search/CommandPaletteModal.js'
+import {
+  closeCommandPalette,
+  toggleCommandPalette,
+  useCommandPalette,
+} from '../components/search/commandPaletteState.js'
+import { closeSearchPanel } from '../components/search/searchPanelState.js'
+import { MobileHeader } from '../components/session/MobileHeader.js'
+import { SessionView } from '../components/session/SessionView.js'
+import { Welcome } from '../components/session/Welcome.js'
+import { SettingsDialog } from '../components/settings/SettingsDialog.js'
+import { ensureApiKey } from '../components/settings/settingsDialogState.js'
 import { CollapsedSider } from '../components/sider/CollapsedSider.js'
 import { closeMobileSider } from '../components/sider/mobileSiderState.js'
 import { MobileSider, Sider } from '../components/sider/Sider.js'
+import { useIsMobile, useMobileViewport, usePreventPageScroll } from './viewport.js'
 import styles from './App.module.css'
 
 export const App = () => {
   const t = useTranslate()
   const isMobile = useIsMobile()
   const locale = useSettings((state) => state.locale)
-  // 移动端侧边栏以独立抽屉管理开合状态
   const siderCollapsed = useSettings((state) => state.siderCollapsed) && !isMobile
   const ready = useChatStore((state) => state.ready)
   const initError = useChatStore((state) => state.initError)
@@ -49,6 +60,8 @@ export const App = () => {
     state.activeId === null ? false : Object.hasOwn(state.streaming, state.activeId)
   )
   const activeId = useChatStore((state) => state.activeId)
+  const marginThreads = useSessionMarginThreads(activeId)
+  const paletteOpen = useCommandPalette((state) => state.open)
 
   usePreventPageScroll(isMobile)
 
@@ -56,21 +69,78 @@ export const App = () => {
     document.documentElement.lang = locale
   }, [locale])
 
-  // 文件数、存储空间达到上限时，附件上只显示「上传失败」，原因用 toast 说明
   useEffect(() => onUploadNotice(showToast), [])
   useEffect(bindChatPersistence, [])
 
-  // 搜索结果面板只属于当前会话
-  useEffect(closeSearchPanel, [activeId])
-  // 切换会话时停止朗读
+  // 右侧抽屉内容（来源、旁注、沙盒预览）按会话隔离
+  useEffect(() => {
+    closeSearchPanel()
+    resetRightDrawerForSession()
+  }, [activeId])
   useEffect(stopReadAloud, [activeId])
-  // 移动端选中会话、切换布局后收起抽屉
   useEffect(closeMobileSider, [activeId, isMobile])
 
+  // 全局 Ctrl+K / Cmd+K 打开全分支本地全文检索
   useEffect(() => {
-    void initChat()
-    // 首次打开先在设置里输入 API Key
-    ensureApiKey()
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        toggleCommandPalette()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  // 接收悬浮快问小窗交接事件（Tauri emitTo('main', 'quick-ask:handoff') + Web 自定义事件）
+  useEffect(() => {
+    const applyPayload = (detail?: {
+      question?: string
+      answer?: string
+      reasoning?: string
+      providerId?: string
+      model?: string
+    }) => {
+      if (detail?.question) {
+        handoffQuickAskToSession({
+          question: detail.question,
+          answer: detail.answer ?? '',
+          reasoning: detail.reasoning,
+          providerId: detail.providerId ?? useSettings.getState().providerId,
+          model: detail.model ?? '',
+        })
+      }
+    }
+    const onHandoff = (event: Event) => {
+      applyPayload((event as CustomEvent).detail as Parameters<typeof applyPayload>[0])
+    }
+    window.addEventListener('lightseek:quick-ask-handoff', onHandoff)
+    let unlisten: (() => void) | null = null
+    void listenTauriEvent<Parameters<typeof applyPayload>[0]>('quick-ask:handoff', applyPayload).then(
+      (fn) => {
+        unlisten = fn
+      }
+    )
+    return () => {
+      window.removeEventListener('lightseek:quick-ask-handoff', onHandoff)
+      unlisten?.()
+    }
+  }, [])
+
+  useEffect(() => {
+    void initDesktopKeyring().then((migration) => {
+      if (migration.failedProviders.length > 0) {
+        showToast({
+          key: 'apiKeyMigrationFailed',
+          params: { message: migration.error ?? migration.failedProviders.join(', ') },
+          type: 'error',
+        })
+      } else if (migration.clearedLegacy && migration.migratedCount > 0) {
+        showToast({ key: 'apiKeyMigrationSuccess' })
+      }
+      void initChat()
+      ensureApiKey()
+    })
   }, [])
 
   return (
@@ -130,8 +200,12 @@ export const App = () => {
             )}
           </div>
         </main>
-        <SearchPanel />
+        <RightUtilityDrawer
+          marginPanel={<MarginThreadPanel sessionId={activeId} />}
+          hasMarginContent={marginThreads.length > 0}
+        />
       </div>
+      <CommandPaletteModal open={paletteOpen} onClose={closeCommandPalette} />
       <SettingsDialog />
       <Toast />
     </>

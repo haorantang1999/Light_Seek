@@ -1,7 +1,13 @@
 import clsx from 'clsx'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
-import { IconPanelLeftOutline16, IconSettingsOutline16, NewChatIcon } from '../base/icons.js'
+import {
+  IconPanelLeftOutline16,
+  IconSearchOutline16,
+  IconSettingsOutline16,
+  NewChatIcon,
+} from '../base/icons.js'
+import { openCommandPalette } from '../search/commandPaletteState.js'
 import { setSiderCollapsed } from '../../services/settings.js'
 import { groupSessions } from '../../services/chat/sessionGroups.js'
 import { newChat, removeSession, useChatStore } from '../../services/chat/store.js'
@@ -73,6 +79,20 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
           <NewChatIcon />
         </span>
         {t('newChat')}
+      </button>
+      <button
+        type="button"
+        className={styles.searchButton}
+        onClick={() => {
+          closeMobileSider()
+          openCommandPalette()
+        }}
+      >
+        <span className={styles.searchLeft}>
+          <IconSearchOutline16 />
+          <span>{t('searchPaletteTitle')}</span>
+        </span>
+        <span className={styles.searchKbd}>{t('searchPaletteShortcut')}</span>
       </button>
       <div className={styles.listWrap}>
         <div className={styles.list}>

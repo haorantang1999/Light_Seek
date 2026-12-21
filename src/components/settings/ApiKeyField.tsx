@@ -1,43 +1,61 @@
 import { useState } from 'react'
-import { IconEditOutline16 } from '../base/icons.js'
-import { useSettings } from '../../services/settings.js'
-import { getProvider } from '../../config/providers.js'
 import { useIsMobile } from '../../app/viewport.js'
-import { IconButton } from '../base/IconButton.js'
-import { useApiKeyForm } from './useApiKeyForm.js'
+import { getProvider } from '../../config/providers.js'
 import { useTranslate } from '../../i18n/index.js'
+import { FIXED_API_KEY_MASK, removeProviderApiKey } from '../../services/keyring.js'
+import { useSettings } from '../../services/settings.js'
+import { IconEditOutline16, IconTrashOutline16 } from '../base/icons.js'
+import { IconButton } from '../base/IconButton.js'
+import { showToast } from '../base/toastState.js'
+import { useApiKeyForm } from './useApiKeyForm.js'
 import styles from './Settings.module.css'
 
 /** API Key 的编辑状态：输入框与移动端底部的「确定」按钮共用 */
 export const useApiKeyEditor = () => {
   const apiKey = useSettings((state) => state.apiKey)
+  const providerId = useSettings((state) => state.providerId)
+  const configured = useSettings(
+    (state) => Boolean(state.apiKey) || state.keyringConfigured[providerId] === true
+  )
   const [editing, setEditing] = useState(false)
   const form = useApiKeyForm(() => setEditing(false))
-  return { apiKey, editing, setEditing, form, showInput: !apiKey || editing }
+  return { apiKey, configured, editing, setEditing, form, showInput: !configured || editing }
 }
 
 type ApiKeyEditor = ReturnType<typeof useApiKeyEditor>
 
-/** API Key：保存后只显示掩码，点编辑按钮才能重新输入 */
+/** API Key：保存后统一展示固定长度掩码（不暴露真实密钥长度），支持编辑与清除 */
 export const ApiKeyField = ({ editor }: { editor: ApiKeyEditor }) => {
   const t = useTranslate()
   const isMobile = useIsMobile()
   const providerId = useSettings((state) => state.providerId)
   const provider = getProvider(providerId)
-  const { apiKey, editing, setEditing, form, showInput } = editor
+  const { configured, editing, setEditing, form, showInput } = editor
+
+  const onDeleteKey = async () => {
+    await removeProviderApiKey(providerId)
+    setEditing(false)
+    showToast({ key: 'apiKeyDeleted' })
+  }
 
   return (
     <div className={styles.cell}>
       <div className={styles.apiKey}>
         <div className={styles.label}>{t('apiKeyForProvider', { provider: provider.label })}</div>
-        {apiKey && !editing ? (
+        {configured && !editing ? (
           <div className={styles.apiKeySaved}>
-            <span className={styles.apiKeyMask}>{'*'.repeat(apiKey.length)}</span>
+            <span className={styles.apiKeyMask}>{FIXED_API_KEY_MASK}</span>
             <IconButton
               tone="primary"
               icon={<IconEditOutline16 />}
               tooltip={t('apiKeyEdit')}
               onClick={() => setEditing(true)}
+            />
+            <IconButton
+              tone="primary"
+              icon={<IconTrashOutline16 />}
+              tooltip={t('apiKeyDelete')}
+              onClick={() => void onDeleteKey()}
             />
           </div>
         ) : (
@@ -47,7 +65,6 @@ export const ApiKeyField = ({ editor }: { editor: ApiKeyEditor }) => {
               placeholder={t('apiKeyPlaceholder')}
               autoComplete="off"
               spellCheck={false}
-              // 移动端打开设置时不弹键盘，点编辑后才聚焦
               autoFocus={!isMobile || editing}
               value={form.value}
               onChange={(event) => form.setValue(event.target.value)}
@@ -57,8 +74,7 @@ export const ApiKeyField = ({ editor }: { editor: ApiKeyEditor }) => {
                 }
               }}
               onBlur={() => {
-                // 修改时没输入就离开，回到已保存的状态
-                if (apiKey && !form.value.trim()) {
+                if (configured && !form.value.trim()) {
                   setEditing(false)
                 }
               }}
@@ -70,7 +86,6 @@ export const ApiKeyField = ({ editor }: { editor: ApiKeyEditor }) => {
                   type="button"
                   className={styles.confirm}
                   disabled={form.verifying}
-                  // 保持输入框焦点
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => void form.submit()}
                 >

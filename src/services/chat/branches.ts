@@ -115,3 +115,102 @@ export const selectVersion = (original: Session, messageId: string): Session => 
     ),
   }
 }
+
+/** 回溯某条消息从根节点到自身的完整祖先路径（含目标自身）。 */
+export const getAncestorPath = (original: Session, targetMessageId: string): string[] => {
+  const session = normalizeSession(original)
+  const byId = new Map(session.messages.map((message) => [message.id, message]))
+  const path: string[] = []
+  const visited = new Set<string>()
+  let cursor = byId.get(targetMessageId)
+  while (cursor && !visited.has(cursor.id)) {
+    visited.add(cursor.id)
+    path.push(cursor.id)
+    cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined
+  }
+  path.reverse()
+  return path
+}
+
+/**
+ * 按祖先路径逐层拨正分支选择指针，使任意隐藏分支中的目标消息立即出现在可见路径上。
+ * 若提供 targetMessageId 但未给 path，自动回溯完整路径。
+ */
+export const activateBranchPath = (
+  original: Session,
+  ancestorPath: readonly string[]
+): Session => {
+  if (ancestorPath.length === 0) {
+    return original
+  }
+  const session = normalizeSession(original)
+  const byId = new Map(session.messages.map((message) => [message.id, message]))
+  // 校验路径上的每个节点确实存在且父子连通
+  for (let i = 0; i < ancestorPath.length; i += 1) {
+    const node = byId.get(ancestorPath[i])
+    if (!node) {
+      return original
+    }
+    if (i === 0 && (node.parentId ?? null) !== null) {
+      const fullPath = getAncestorPath(session, ancestorPath[ancestorPath.length - 1])
+      return fullPath.length > 0 && fullPath[0] !== ancestorPath[0]
+        ? activateBranchPath(session, fullPath)
+        : original
+    }
+    if (i > 0 && node.parentId !== ancestorPath[i - 1]) {
+      return original
+    }
+  }
+  const nextChildByParent = new Map<string, string>()
+  for (let i = 0; i + 1 < ancestorPath.length; i += 1) {
+    nextChildByParent.set(ancestorPath[i], ancestorPath[i + 1])
+  }
+  return {
+    ...session,
+    rootMessageId: ancestorPath[0],
+    messages: session.messages.map((message) => {
+      const targetChild = nextChildByParent.get(message.id)
+      return targetChild !== undefined && message.selectedChildId !== targetChild
+        ? { ...message, selectedChildId: targetChild }
+        : message
+    }),
+  }
+}
+
+/**
+ * 在同一父节点下同时挂载多个同父兄弟分支（用于 Arena 并排对比），
+ * 并将父节点活跃指针指向 selectedIndex 对应的分支首节点。
+ */
+export const appendSiblingBranches = (
+  original: Session,
+  parentId: string | null,
+  branches: Message[][],
+  selectedIndex = 0
+): Session => {
+  const valid = branches.filter((branch) => branch.length > 0)
+  if (valid.length === 0) {
+    return normalizeSession(original)
+  }
+  const session = normalizeSession(original)
+  const chosen = valid[Math.min(Math.max(selectedIndex, 0), valid.length - 1)][0]
+  const appended: Message[] = []
+  for (const branch of valid) {
+    branch.forEach((message, index) => {
+      appended.push({
+        ...message,
+        parentId: branch[index - 1]?.id ?? parentId,
+        selectedChildId: branch[index + 1]?.id,
+      })
+    })
+  }
+  return {
+    ...session,
+    rootMessageId: parentId === null ? chosen.id : session.rootMessageId,
+    messages: [
+      ...session.messages.map((message) =>
+        message.id === parentId ? { ...message, selectedChildId: chosen.id } : message
+      ),
+      ...appended,
+    ],
+  }
+}

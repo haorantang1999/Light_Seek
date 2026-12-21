@@ -1,22 +1,27 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useIsMobile } from '../../app/viewport.js'
+import { useArenaStore } from '../../services/chat/arenaState.js'
 import {
   buildMessageVersions,
   getVisibleMessages,
   type MessageVersions,
 } from '../../services/chat/branches.js'
+import { loadSessionMarginThreads } from '../../services/chat/marginThreads.js'
 import { selectMessageVersion } from '../../services/chat/store.js'
-import type { Session } from '../../services/chat/types.js'
+import type { AssistantMessage as AssistantMessageType, Message, Session } from '../../services/chat/types.js'
+import {
+  clearMessageHighlight,
+  useSearchIndexStore,
+} from '../../services/search/localSearchIndex.js'
 import { closeSearchPanel } from '../search/searchPanelState.js'
+import { ArenaSplitView } from './ArenaSplitView.js'
 import { AssistantMessage } from './AssistantMessage.js'
 import { ScrollToBottomContext } from './scrollContext.js'
+import { SelectionToolbar } from './SelectionToolbar.js'
+import { SessionOutline } from './SessionOutline.js'
 import { UserMessage } from './UserMessage.js'
-import type { Message } from '../../services/chat/types.js'
+import styles from './MessageList.module.css'
 
-/**
- * 会话共用可重试的附件上传失败入口，覆盖当前提问与历史消息中的附件。
- * 点击后按失败的回答重新补传附件并请求。
- */
 const getUploadRetryId = (messages: Message[], streaming: boolean) => {
   const last = messages.at(-1)
   return !streaming &&
@@ -27,7 +32,6 @@ const getUploadRetryId = (messages: Message[], streaming: boolean) => {
     ? last.id
     : null
 }
-import styles from './MessageList.module.css'
 
 /** 距底部小于该值时视为在底部，流式内容增长时跟随 */
 const STICKY_THRESHOLD = 40
@@ -48,6 +52,11 @@ export const MessageList = ({
   const stickyRef = useRef(true)
   const scrollTopRef = useRef(0)
   const restoreScrollRef = useRef<{ messageId: string; top: number } | null>(null)
+  const activeArenaGroupId = useArenaStore(
+    (state) => state.activeGroupBySession[session.id] ?? null
+  )
+  const pendingHighlight = useSearchIndexStore((state) => state.pendingHighlight)
+
   const messages = getVisibleMessages(session)
   const [previousVersions, setPreviousVersions] = useState(() =>
     buildMessageVersions(session, new Map())
@@ -59,6 +68,45 @@ export const MessageList = ({
   if (versions !== previousVersions) {
     setPreviousVersions(versions)
   }
+
+  // 加载本会话的页边旁注角标
+  useEffect(() => {
+    void loadSessionMarginThreads(session.id)
+  }, [session.id])
+
+  // 处理来自 Ctrl+K 检索的目标消息定位与高亮闪烁
+  useEffect(() => {
+    if (!pendingHighlight || pendingHighlight.sessionId !== session.id) {
+      return
+    }
+    const targetId = pendingHighlight.messageId
+    const timer = window.setTimeout(() => {
+      const target = document.querySelector<HTMLElement>(
+        `[data-message-id="${CSS.escape(targetId)}"]`
+      )
+      if (target) {
+        stickyRef.current = false
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        target.classList.add('ls-search-highlight')
+        window.setTimeout(() => target.classList.remove('ls-search-highlight'), 2200)
+      }
+      clearMessageHighlight()
+    }, 60)
+    return () => window.clearTimeout(timer)
+  }, [pendingHighlight, session.id, messages.length])
+
+  const activeArenaMessages = useMemo(() => {
+    if (!activeArenaGroupId) {
+      return []
+    }
+    return session.messages
+      .filter(
+        (msg): msg is AssistantMessageType =>
+          msg.role === 'assistant' && msg.arenaGroupId === activeArenaGroupId
+      )
+      .sort((a, b) => (a.arenaIndex ?? 0) - (b.arenaIndex ?? 0))
+  }, [session.messages, activeArenaGroupId])
+
   const lastMessageId = messages.at(-1)?.id
   const scrollToBottom = useCallback(() => {
     const el = scrollRef.current
@@ -68,7 +116,6 @@ export const MessageList = ({
     }
   }, [])
 
-  // 内容、键盘和输入框高度变化时，继续遵循当前跟随状态。
   useLayoutEffect(() => {
     const content = contentRef.current
     const scroll = scrollRef.current
@@ -81,7 +128,6 @@ export const MessageList = ({
     return () => observer.disconnect()
   }, [isMobile, scrollToBottom])
 
-  // 切换版本后将选择器留在原位置，避免回答长短变化导致操作区跳出视口。
   useLayoutEffect(() => {
     const anchor = restoreScrollRef.current
     const scroll = scrollRef.current
@@ -114,7 +160,6 @@ export const MessageList = ({
     [session.id, streaming]
   )
 
-  // 跨移动端断点时切换滚动层，并保持输入框及当前阅读位置。
   useLayoutEffect(() => {
     const el = scrollRef.current
     if (!el) {
@@ -127,7 +172,6 @@ export const MessageList = ({
     }
     const onScroll = () => {
       const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < STICKY_THRESHOLD
-      // 仅在用户向上滚动时停止跟随底部，布局或内容增高时保持跟随状态。
       if (nearBottom) {
         stickyRef.current = true
       } else if (el.scrollTop < scrollTopRef.current) {
@@ -146,20 +190,38 @@ export const MessageList = ({
       <div ref={isMobile ? undefined : scrollRef} className={styles.container}>
         <div ref={isMobile ? scrollRef : undefined} className={styles.scroll}>
           <div ref={contentRef} className={styles.column}>
-            {messages.map((message, index) =>
-              message.role === 'user' ? (
-                <UserMessage
-                  key={message.id}
-                  sessionId={session.id}
-                  message={message}
-                  retryUploadId={uploadRetryId}
-                  isFirst={index === 0}
-                  isLast={index === lastIndex || index === lastIndex - 1}
-                  busy={streaming}
-                  versions={versions.get(message.id) ?? EMPTY_VERSIONS}
-                  onSelectVersion={selectVersion}
-                />
-              ) : (
+            {messages.map((message, index) => {
+              if (message.role === 'user') {
+                return (
+                  <UserMessage
+                    key={message.id}
+                    sessionId={session.id}
+                    message={message}
+                    retryUploadId={uploadRetryId}
+                    isFirst={index === 0}
+                    isLast={index === lastIndex || index === lastIndex - 1}
+                    busy={streaming}
+                    versions={versions.get(message.id) ?? EMPTY_VERSIONS}
+                    onSelectVersion={selectVersion}
+                  />
+                )
+              }
+              // 若该助手回复属于当前激活的并排竞技场组，直接就地切换为双栏/三栏并排对比视图
+              if (
+                activeArenaGroupId &&
+                message.arenaGroupId === activeArenaGroupId &&
+                activeArenaMessages.length >= 2
+              ) {
+                return (
+                  <ArenaSplitView
+                    key={`arena-${activeArenaGroupId}`}
+                    sessionId={session.id}
+                    groupId={activeArenaGroupId}
+                    messages={activeArenaMessages}
+                  />
+                )
+              }
+              return (
                 <AssistantMessage
                   key={message.id}
                   sessionId={session.id}
@@ -171,9 +233,11 @@ export const MessageList = ({
                   onSelectVersion={selectVersion}
                 />
               )
-            )}
+            })}
           </div>
         </div>
+        <SessionOutline messages={messages} scrollRef={scrollRef} />
+        <SelectionToolbar sessionId={session.id} />
         {footer}
       </div>
     </ScrollToBottomContext.Provider>

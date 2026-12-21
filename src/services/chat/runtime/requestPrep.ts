@@ -1,8 +1,8 @@
-import { getModelSpec, getProvider } from '../../../config/providers.js'
+import { getModelSpec, getProvider, type Effort } from '../../../config/providers.js'
 import { getAbortReason, throwIfAborted } from '../../../utils/abort.js'
 import { ApiError } from '../../api/client.js'
 import { extractFileIds, getFileErrorCode } from '../../api/errors.js'
-import type { InlineData } from '../../api/types.js'
+import type { InlineData, MessageParam } from '../../api/types.js'
 import {
   cancelUpload,
   checkImageFileIds,
@@ -12,14 +12,25 @@ import {
   useUploads,
 } from '../../attachments.js'
 import { modelSupportsVision, useSettings } from '../../settings.js'
+import { getAncestorPath } from '../branches.js'
 import * as db from '../db.js'
-import { getContextRounds } from '../reply.js'
-import type { FileAttachment, Message, UserMessage } from '../types.js'
+import { serializeQuotesContext } from '../quoteTray.js'
+import { getContextRounds, toRequestMessages } from '../reply.js'
+import type {
+  AssistantMessage,
+  ChatLens,
+  FileAttachment,
+  MarginThread,
+  Message,
+  Session,
+  UserMessage,
+} from '../types.js'
 import { persist } from './sessionPersistence.js'
 import {
   FILE_RETRY_BASE_DELAY,
   getSession,
   runtimeState,
+  SYSTEM_PROMPT,
   updateSession,
   type StreamRequest,
 } from './state.js'
@@ -360,3 +371,162 @@ export const waitForRetry = (attempt: number, signal: AbortSignal): Promise<void
     )
     signal.addEventListener('abort', onAbort, { once: true })
   })
+
+/**
+ * 严格遵守身份隔离约定：
+ * 仅 deepseek 通道下发官方身份 SYSTEM_PROMPT；对话透镜 instructionPatch 作为独立风格约束段合并，
+ * 绝不把 DeepSeek 身份提示混入其他厂商请求。
+ */
+export const composeSystemPrompt = (providerId: string, lens?: ChatLens | null): string => {
+  const parts: string[] = []
+  if (providerId === 'deepseek') {
+    parts.push(SYSTEM_PROMPT)
+  }
+  const patch = lens?.instructionPatch.trim()
+  if (patch) {
+    parts.push(patch)
+  }
+  return parts.join('\n\n')
+}
+
+/** 旁注追问默认将思考强度降一档以加快局部释疑响应 */
+export const lowerEffortOneNotch = (effort: Effort): Effort => {
+  switch (effort) {
+    case 'max':
+      return 'high'
+    case 'high':
+      return 'medium'
+    case 'medium':
+      return 'low'
+    default:
+      return 'low'
+  }
+}
+
+/** 为带有引用托盘的用户消息拼接结构化 <quoted_context> 前缀（仅用于出站请求，不污染存储正文） */
+export const applyQuotesToUserMessage = (message: UserMessage): UserMessage => {
+  const quotePrefix = serializeQuotesContext(message.quotes)
+  if (!quotePrefix) {
+    return message
+  }
+  const body = message.content.trim()
+  return {
+    ...message,
+    content: body ? `${quotePrefix}\n\n${body}` : quotePrefix,
+  }
+}
+
+/**
+ * 构造主分支请求消息列表：
+ * 严格只消费主消息树 history + 当前 question（附带引用托盘与可选 URL 预抓取正文），
+ * 绝对不掺入任何未「并入主线」的页边旁注记录（主线零污染不变量）。
+ */
+export const buildMainBranchRequestMessages = (
+  history: Message[],
+  question: UserMessage,
+  options: {
+    prefix?: AssistantMessage
+    thinking?: boolean
+    latestReminder?: string
+    urlContext?: string
+  } = {}
+): MessageParam[] => {
+  const hydratedHistory = history.map((message) =>
+    message.role === 'user' ? applyQuotesToUserMessage(message) : message
+  )
+  const quotedQuestion = applyQuotesToUserMessage(question)
+  const finalQuestion = options.urlContext
+    ? {
+        ...quotedQuestion,
+        content: quotedQuestion.content
+          ? `${quotedQuestion.content}\n\n${options.urlContext}`
+          : options.urlContext,
+      }
+    : quotedQuestion
+  return toRequestMessages(
+    hydratedHistory,
+    finalQuestion,
+    options.prefix,
+    options.thinking ?? false,
+    options.latestReminder
+  )
+}
+
+/**
+ * 构造划词页边旁注追问的隔离上下文：
+ * [主分支截至宿主消息为止的祖先上下文] + [局部锚点声明] + [当前旁注线程历史问答] + [本轮旁注追问]。
+ * 不写入主消息树 children，绝不污染主线后续对话。
+ */
+export const buildMarginRequestMessages = (
+  session: Session,
+  hostMessageId: string,
+  thread: MarginThread,
+  newUserPrompt: string,
+  latestReminder?: string
+): MessageParam[] => {
+  const ancestorIds = getAncestorPath(session, hostMessageId)
+  const byId = new Map(session.messages.map((message) => [message.id, message]))
+  const hostHistory: Message[] = ancestorIds
+    .map((id) => byId.get(id))
+    .filter((item): item is Message => item !== undefined)
+
+  const lineNote = thread.anchor.lineRange
+    ? `（代码第 ${thread.anchor.lineRange[0]}–${thread.anchor.lineRange[1]} 行）`
+    : ''
+  const anchorPreamble = [
+    `<margin_anchor${lineNote}>`,
+    '用户正在针对你上方回复中的以下局部片段进行页边旁注深究（独立于主线对话，请紧扣该局部片段精准解答，无需复述整篇回复）：',
+    '```',
+    thread.anchor.quoteText,
+    '```',
+    '</margin_anchor>',
+  ].join('\n')
+
+  const threadHistory: Message[] = []
+  for (let i = 0; i + 1 < thread.turns.length; i += 1) {
+    const u = thread.turns[i]
+    const a = thread.turns[i + 1]
+    if (
+      u.role === 'user' &&
+      a.role === 'assistant' &&
+      (a.status === 'completed' || a.status === 'stopped') &&
+      a.content.trim()
+    ) {
+      threadHistory.push(
+        {
+          id: u.id,
+          role: 'user',
+          content: threadHistory.length === 0 ? `${anchorPreamble}\n\n${u.content}` : u.content,
+          files: [],
+          createdAt: u.createdAt,
+        },
+        {
+          id: a.id,
+          role: 'assistant',
+          createdAt: a.createdAt,
+          model: a.model ?? null,
+          providerId: a.providerId,
+          prefix: false,
+          status: 'done',
+          blocks: [{ type: 'text', text: a.content }],
+        }
+      )
+      i += 1
+    }
+  }
+
+  const combinedHistory: Message[] = [...hostHistory, ...threadHistory]
+  const currentQuestion: UserMessage = {
+    id: `margin-q-${Date.now()}`,
+    role: 'user',
+    content:
+      threadHistory.length === 0 ? `${anchorPreamble}\n\n${newUserPrompt}` : newUserPrompt,
+    files: [],
+    createdAt: Date.now(),
+  }
+
+  return buildMainBranchRequestMessages(combinedHistory, currentQuestion, {
+    thinking: false,
+    latestReminder,
+  })
+}

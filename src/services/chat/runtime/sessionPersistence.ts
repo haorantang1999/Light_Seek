@@ -1,8 +1,20 @@
+import { setActiveArenaGroup } from '../arenaState.js'
 import { normalizeSession } from '../branches.js'
 import * as db from '../db.js'
 import { clearAllDrafts, clearDraft } from '../drafts.js'
+import {
+  clearAllMarginThreadsMemory,
+  clearSessionMarginThreadsMemory,
+} from '../marginThreads.js'
+import { clearAllQuoteTrays, clearQuoteTray } from '../quoteTray.js'
 import { closeSwarmRun } from '../swarmState.js'
 import type { SessionSummary } from '../types.js'
+import {
+  indexSessionIncremental,
+  removeSessionSearchEntriesMemory,
+  resetSearchIndexMemory,
+  scheduleSearchIndexBackfill,
+} from '../../search/localSearchIndex.js'
 import {
   getSession,
   getStreamController,
@@ -45,6 +57,7 @@ export const persist = (sessionId: string): void => {
             Object.entries(state.sessionSaveErrors).filter(([id]) => id !== sessionId)
           ),
         }))
+        void indexSessionIncremental(session)
         trimSessionCache()
       }
     })
@@ -106,7 +119,12 @@ export const initChat = (): Promise<void> => {
     try {
       const summaries = await db.loadSessionSummaries()
       if (epoch === runtimeState.historyEpoch) {
-        set({ ready: true, sessions: sortSessions(summaries) })
+        const sorted = sortSessions(summaries)
+        set({ ready: true, sessions: sorted })
+        // 后台空闲惰性回填存量会话的全文索引，不阻塞启动
+        window.setTimeout(() => {
+          void scheduleSearchIndexBackfill(sorted.map((item) => item.id))
+        }, 600)
       }
     } catch (error) {
       if (epoch === runtimeState.historyEpoch) {
@@ -222,15 +240,24 @@ export const replaceHistory = async (write: () => Promise<void>): Promise<number
     runtimeState.unsavedSessions.clear()
     runtimeState.pendingFiles.clear()
     clearAllDrafts()
+    clearAllQuoteTrays()
+    clearAllMarginThreadsMemory()
+    resetSearchIndexMemory()
+    const sortedSummaries = sortSessions(summaries)
     set({
       ready: true,
       initError: false,
-      sessions: sortSessions(summaries),
+      sessions: sortedSummaries,
       sessionCache: {},
       sessionLoadErrors: {},
       sessionSaveErrors: {},
       activeId: null,
     })
+    if (sortedSummaries.length > 0 && typeof setTimeout === 'function') {
+      setTimeout(() => {
+        void scheduleSearchIndexBackfill(sortedSummaries.map((item) => item.id))
+      }, 200)
+    }
     return summaries.length
   } finally {
     set({ importingHistory: false })
@@ -267,6 +294,10 @@ const removeSessionData = async (id: string): Promise<boolean> => {
     runtimeState.unsavedSessions.delete(id)
     runtimeState.pendingFiles.delete(id)
     clearDraft(id)
+    clearQuoteTray(id)
+    clearSessionMarginThreadsMemory(id)
+    removeSessionSearchEntriesMemory(id)
+    setActiveArenaGroup(id, null)
     // 会话没了，它的蜂群卡片也不该留在内存里
     closeSwarmRun(id)
     set((state) => ({

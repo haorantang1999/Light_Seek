@@ -2,6 +2,7 @@ import clsx from 'clsx'
 import { memo, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
 import { describeReplyError } from '../../services/chat/describe.js'
+import { promoteSwarmMemberToBranch } from '../../services/chat/store.js'
 import {
   closeSwarmRun,
   swarmKeyOf,
@@ -10,6 +11,7 @@ import {
   type SwarmCardStatus,
   type SwarmRunStatus,
 } from '../../services/chat/swarmState.js'
+import type { SwarmSnapshot } from '../../services/chat/types.js'
 import { copyText } from '../../utils/clipboard.js'
 import { showToast } from '../base/toastState.js'
 import { Markdown } from '../markdown/Markdown.js'
@@ -28,14 +30,23 @@ const CARD_STATUS_LABEL = {
 const HEADER_LABEL = {
   idle: 'swarmRunning',
   running: 'swarmRunning',
+  critiquing: 'swarmCritiquing',
   aggregating: 'swarmAggregating',
   done: 'swarmStatusDone',
   failed: 'swarmStatusFailed',
   stopped: 'swarmStatusStopped',
 } as const satisfies Record<SwarmRunStatus, string>
 
-/** 成员卡片：失败与停止都保留已经收到的内容，避免一轮的产出凭空消失 */
-const SwarmCardView = memo(function SwarmCardView({ card }: { card: SwarmCard }) {
+/** 成员卡片：支持实时流式态与持久化快照只读态；已完成卡片支持一键「转为独立分支」 */
+const SwarmCardView = memo(function SwarmCardView({
+  card,
+  canPromote,
+  onPromote,
+}: {
+  card: SwarmCard
+  canPromote?: boolean
+  onPromote?: () => void
+}) {
   const t = useTranslate()
   const copy = async () => {
     const ok = await copyText(card.text)
@@ -47,6 +58,9 @@ const SwarmCardView = memo(function SwarmCardView({ card }: { card: SwarmCard })
         <span className={styles.cardTitle} title={card.label}>
           {card.label}
         </span>
+        {card.anonymousLabel ? (
+          <span className={styles.anonBadge}>{card.anonymousLabel}</span>
+        ) : null}
         {card.text && card.status !== 'streaming' ? (
           <button type="button" className={styles.cardAction} onClick={() => void copy()}>
             {t('copy')}
@@ -60,13 +74,27 @@ const SwarmCardView = memo(function SwarmCardView({ card }: { card: SwarmCard })
       </div>
       <div className={styles.cardBody}>
         {card.text ? (
-          <Markdown
-            className="ds-swarm-card-markdown"
-            content={card.text}
-            loading={card.status === 'streaming'}
-            cacheKey={card.id}
-            disableLink={false}
-          />
+          <>
+            <Markdown
+              className="ds-swarm-card-markdown"
+              content={card.text}
+              loading={card.status === 'streaming'}
+              cacheKey={card.id}
+              disableLink={false}
+            />
+            {card.critique ? (
+              <div className={styles.critiqueBox}>
+                <div className={styles.critiqueLabel}>{t('swarmCritiqueSection')}</div>
+                <Markdown
+                  className="ds-swarm-card-markdown"
+                  content={card.critique}
+                  loading={false}
+                  cacheKey={`${card.id}-critique`}
+                  disableLink={false}
+                />
+              </div>
+            ) : null}
+          </>
         ) : card.status === 'streaming' && card.thinking ? (
           <div className={styles.thinking}>
             <div className={styles.thinkingLabel}>{t('swarmCardThinkingLabel')}</div>
@@ -84,14 +112,95 @@ const SwarmCardView = memo(function SwarmCardView({ card }: { card: SwarmCard })
           <span className={styles.placeholder}>{t('swarmCardWaiting')}</span>
         )}
       </div>
+      {canPromote && onPromote && card.status === 'done' && card.text.trim() ? (
+        <div className={styles.cardFooter}>
+          <button type="button" className={styles.promoteBtn} onClick={onPromote}>
+            {t('swarmPromoteBranch')}
+          </button>
+        </div>
+      ) : null}
     </div>
   )
 })
 
 /**
- * 蜂群成员卡片：卡内流式显示各成员的完整回答。
- * 面板只显示「当前会话」的运行状态，切换会话不会串到别的对话；
- * 汇总成功后面板自动关闭，汇总失败或用户停止时保留，便于回看与复制成员回答。
+ * 持久化蜂群快照折叠横幅：挂载在主导模型汇总消息顶部，
+ * 支持随时回看所有成员初稿、交叉质询意见，并将任意成员回答一键「转为独立分支」。
+ */
+export const SwarmSnapshotBanner = memo(function SwarmSnapshotBanner({
+  sessionId,
+  hostMessageId,
+  snapshot,
+  busy,
+}: {
+  sessionId: string
+  hostMessageId: string
+  snapshot: SwarmSnapshot
+  busy: boolean
+}) {
+  const t = useTranslate()
+  const [expanded, setExpanded] = useState(false)
+  const cards: SwarmCard[] = snapshot.members.map((member) => ({
+    id: member.id,
+    providerId: member.providerId,
+    model: member.model,
+    label: member.label,
+    status: member.status,
+    text: member.text,
+    thinking: member.thinking,
+    error: member.error,
+    anonymousLabel: member.anonymousLabel,
+    critique: member.critique,
+  }))
+
+  return (
+    <div className={styles.snapshotWrap}>
+      <button
+        type="button"
+        className={styles.snapshotBanner}
+        aria-expanded={expanded}
+        onClick={() => setExpanded((value) => !value)}
+      >
+        <span className={styles.snapshotTitle}>
+          {t('swarmSnapshotBanner', { count: String(snapshot.members.length) })}
+        </span>
+        <span className={styles.snapshotToggle}>
+          {expanded ? t('swarmSnapshotCollapse') : t('swarmSnapshotExpand')}
+        </span>
+      </button>
+      {expanded ? (
+        <div className={styles.snapshotBody}>
+          {snapshot.critiqueSkippedReason ? (
+            <div className={styles.skipBanner}>{t('swarmCritiqueSkipped')}</div>
+          ) : null}
+          <div className={styles.cards}>
+            {cards.map((card) => (
+              <SwarmCardView
+                key={card.id}
+                card={card}
+                canPromote={!busy}
+                onPromote={() => {
+                  const id = promoteSwarmMemberToBranch(sessionId, hostMessageId, {
+                    providerId: card.providerId,
+                    model: card.model,
+                    text: card.text,
+                    thinking: card.thinking,
+                  })
+                  if (id) {
+                    showToast({ key: 'swarmPromotedToast' })
+                  }
+                }}
+              />
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+})
+
+/**
+ * 蜂群成员卡片浮层：卡内流式显示各成员的完整回答与可选第二轮交叉质询。
  */
 export const SwarmCards = memo(function SwarmCards({ sessionId }: { sessionId: string | null }) {
   const t = useTranslate()
@@ -101,7 +210,8 @@ export const SwarmCards = memo(function SwarmCards({ sessionId }: { sessionId: s
   if (run.status === 'idle' || run.cards.length === 0) {
     return null
   }
-  const running = run.status === 'running' || run.status === 'aggregating'
+  const running =
+    run.status === 'running' || run.status === 'critiquing' || run.status === 'aggregating'
   const doneCount = run.cards.filter((card) => card.status === 'done').length
   return (
     <div className={clsx(styles.panel, collapsed && styles.collapsed)}>
@@ -133,11 +243,36 @@ export const SwarmCards = memo(function SwarmCards({ sessionId }: { sessionId: s
         )}
       </div>
       {collapsed ? null : (
-        <div className={styles.cards}>
-          {run.cards.map((card) => (
-            <SwarmCardView key={card.id} card={card} />
-          ))}
-        </div>
+        <>
+          {run.critiqueSkippedReason ? (
+            <div className={styles.skipBanner}>{t('swarmCritiqueSkipped')}</div>
+          ) : null}
+          <div className={styles.cards}>
+            {run.cards.map((card) => (
+              <SwarmCardView
+                key={card.id}
+                card={card}
+                canPromote={!running && Boolean(sessionId && run.hostMessageId)}
+                onPromote={
+                  sessionId && run.hostMessageId
+                    ? () => {
+                        const id = promoteSwarmMemberToBranch(sessionId, run.hostMessageId ?? '', {
+                          providerId: card.providerId,
+                          model: card.model,
+                          text: card.text,
+                          thinking: card.thinking,
+                        })
+                        if (id) {
+                          closeSwarmRun(sessionKey)
+                          showToast({ key: 'swarmPromotedToast' })
+                        }
+                      }
+                    : undefined
+                }
+              />
+            ))}
+          </div>
+        </>
       )}
     </div>
   )

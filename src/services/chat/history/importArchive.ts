@@ -1,9 +1,16 @@
 import * as db from '../db.js'
-import type { Session } from '../types.js'
+import type { MarginThread, Session } from '../types.js'
 import { BackupError, fail } from './errors.js'
 import type { SessionIndexEntry } from './format.js'
-import { INDEX_PATH, MANIFEST_PATH, USER_PATH, parseSessionPath, sessionFilesDir } from './paths.js'
-import { checkManifest, readSessionFile, readSessionIndex } from './schema.js'
+import {
+  INDEX_PATH,
+  MANIFEST_PATH,
+  MARGIN_THREADS_PATH,
+  USER_PATH,
+  parseSessionPath,
+  sessionFilesDir,
+} from './paths.js'
+import { checkManifest, readMarginThreads, readSessionFile, readSessionIndex } from './schema.js'
 import { toLocalSession } from './toLocal.js'
 import {
   ArchiveError,
@@ -15,6 +22,23 @@ import {
 } from './zipReader.js'
 
 export type ImportProgressCallback = (processed: number, total: number) => void
+
+export type ImportStagingStorage = {
+  addStagingSessions: (sessions: Session[]) => Promise<void>
+  saveStagingFiles: (files: db.StoredFile[]) => Promise<void>
+  updateStagingFileTypes: (
+    types: ReadonlyMap<string, string>,
+    sessionIds: ReadonlySet<string>
+  ) => Promise<void>
+  addStagingMarginThreads: (threads: MarginThread[]) => Promise<void>
+}
+
+const defaultStorage: ImportStagingStorage = {
+  addStagingSessions: db.addStagingSessions,
+  saveStagingFiles: db.saveStagingFiles,
+  updateStagingFileTypes: db.updateStagingFileTypes,
+  addStagingMarginThreads: db.addStagingMarginThreads,
+}
 
 const fileOwner = (path: string) => /^chat_sessions\/([^/]+)_files\//.exec(path)?.[1]
 
@@ -61,10 +85,10 @@ const readJson = async (entry: ArchiveEntry): Promise<unknown> => {
 }
 
 /**
- * 检查 ZIP 格式、首个 manifest 条目及格式版本。
+ * 检查 ZIP 格式、首个 manifest 条目及格式版本（支持 v1–v4）。
  * 校验失败时保留正在生成的回答和现有暂存数据。
  */
-export const checkArchiveFormat = async (file: File): Promise<void> => {
+export const checkArchiveFormat = async (file: File | Blob): Promise<void> => {
   if (!(await isZipFile(file))) {
     fail('backupUnrecognized')
   }
@@ -84,12 +108,13 @@ export const checkArchiveFormat = async (file: File): Promise<void> => {
 
 /**
  * 按会话读取 JSON 和对应文件，保留归档物理顺序的格式校验。
- * 也支持会话与图片交错排列、index 位于末尾的条目顺序。
- * 写入导入暂存存储；调用方负责先清空暂存，成功后替换正式数据，失败时清理暂存。
+ * 兼容 v1–v3（无 margin_threads.json）及 v4（含 margin_threads.json 与 swarmSnapshot）。
+ * 写入导入暂存存储；调用方负责先清空暂存，成功后单事务替换正式数据，失败时清理暂存。
  */
 export const importArchive = async (
-  file: File,
-  onProgress?: ImportProgressCallback
+  file: File | Blob,
+  onProgress?: ImportProgressCallback,
+  storage: ImportStagingStorage = defaultStorage
 ): Promise<void> => {
   if (!(await isZipFile(file))) {
     fail('backupUnrecognized')
@@ -97,10 +122,11 @@ export const importArchive = async (
   const imported = new Set<string>()
   const firstImageOffset = new Map<string, number>()
   const fileSessions = new Map<string, Set<string>>()
-  // 同一图片可能出现在多个会话目录，待写入的原件也参与去重。
   const stored = new Map<string, string>()
   let manifest = false
   let index: SessionIndexEntry[] | undefined
+  let marginThreads: MarginThread[] = []
+  let hasMarginThreads = false
   let currentSessionId: string | undefined
   let totalSessions = 0
 
@@ -113,7 +139,7 @@ export const importArchive = async (
       return
     }
     await flushImages()
-    await db.addStagingSessions(sessionBatch)
+    await storage.addStagingSessions(sessionBatch)
     sessionBatch = []
     sessionBatchBytes = 0
     if (imported.size < totalSessions) {
@@ -129,7 +155,7 @@ export const importArchive = async (
     if (!imageBatch.length) {
       return
     }
-    await db.saveStagingFiles(imageBatch)
+    await storage.saveStagingFiles(imageBatch)
     imageBatch = []
     imageBatchBytes = 0
   }
@@ -215,6 +241,9 @@ export const importArchive = async (
       } else if (path === INDEX_PATH && !index) {
         index = readSessionIndex(await readJson(entry))
         await flushSessions()
+      } else if (path === MARGIN_THREADS_PATH && !hasMarginThreads) {
+        marginThreads = readMarginThreads(await readJson(entry))
+        hasMarginThreads = true
       } else if (
         index
           ? !imported.has(fileOwner(path) ?? '')
@@ -241,6 +270,10 @@ export const importArchive = async (
     fail('backupIncomplete')
   }
   await flushSessions()
+  const validMarginThreads = marginThreads.filter((thread) => imported.has(thread.sessionId))
+  if (validMarginThreads.length > 0) {
+    await storage.addStagingMarginThreads(validMarginThreads)
+  }
   const targetSessions = new Set<string>()
   for (const [id, type] of stored) {
     if (!type) {
@@ -251,7 +284,7 @@ export const importArchive = async (
     }
   }
   if (targetSessions.size > 0) {
-    await db.updateStagingFileTypes(stored, targetSessions)
+    await storage.updateStagingFileTypes(stored, targetSessions)
   }
   if (totalSessions > 0) {
     onProgress?.(imported.size, totalSessions)

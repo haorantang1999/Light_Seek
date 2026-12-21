@@ -6,13 +6,18 @@
  * - 可空字段用 null 表示；可选字段允许缺省。
  */
 
+import type { MarginThread, QuoteItem, SwarmSnapshot } from '../types.js'
+
 /** 2026-11-11T02:33:23.270Z */
 export type Iso8601Utc = string
 
-export const EXPORT_FORMAT_VERSION = 3
+export const EXPORT_FORMAT_VERSION = 4
+export const MIN_IMPORT_FORMAT_VERSION = 1
 
 /** manifest.json，ZIP 的第一个条目 */
-export type Manifest = { export_format_version: typeof EXPORT_FORMAT_VERSION }
+export type Manifest = { export_format_version: number }
+
+export type MarginThreadsFile = MarginThread[]
 
 /** chat_session_index.json 的一项，只列出成功写出的会话；位于全部会话 JSON 之后、图片之前 */
 export type SessionIndexEntry = {
@@ -33,6 +38,8 @@ export type SessionFile = {
   current_message_id: number
   inserted_at: Iso8601Utc
   updated_at: Iso8601Utc
+  /** v4 扩展：会话级当前对话透镜 ID */
+  active_lens_id?: string
   /** 消息树，分支靠 parent_id */
   messages: ChatMessage[]
 }
@@ -62,6 +69,17 @@ export type ChatMessage = {
   inserted_at: Iso8601Utc
   /** 按发生顺序排列 */
   fragments: Fragment[]
+  /** v4 扩展元数据（旧版 v1–v3 缺省，向后兼容） */
+  provider_id?: string
+  model?: string | null
+  swarm_snapshot?: SwarmSnapshot
+  quotes?: QuoteItem[]
+  arena_group_id?: string
+  arena_index?: number
+  arena_blind?: boolean
+  arena_label?: string
+  arena_winner?: boolean
+  lens_id?: string
 }
 
 /** 用户的提问 */

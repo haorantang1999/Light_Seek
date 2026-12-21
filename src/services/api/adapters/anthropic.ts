@@ -5,6 +5,7 @@ import {
   modelSupportsServerTools,
   modelThinkingMode,
   type ProviderConfig,
+  type ThinkingMode,
 } from '../../../config/providers.js'
 import { readMessageEvent } from '../parseEvent.js'
 import { readServerSentEvents } from '../sse.js'
@@ -53,7 +54,8 @@ const hasFileReference = (body: CreateMessageRequest): boolean =>
  */
 export const buildAnthropicWireBody = (
   provider: ProviderConfig,
-  body: CreateMessageRequest
+  body: CreateMessageRequest,
+  thinkingModeOverride?: ThinkingMode
 ): Record<string, unknown> => {
   const { effort, messages, system, ...rest } = body
   let wireSystem = system
@@ -76,7 +78,7 @@ export const buildAnthropicWireBody = (
     max_tokens: provider.maxTokens,
   }
   // 只有可开关思考的模型才下发 thinking；强制思考模型传 disabled 会被拒绝
-  if (modelThinkingMode(provider.id, rest.model) === 'toggle') {
+  if ((thinkingModeOverride ?? modelThinkingMode(provider.id, rest.model)) === 'toggle') {
     wire.thinking = rest.thinking
   }
   if (effort) {

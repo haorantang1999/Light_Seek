@@ -1,30 +1,35 @@
-import { useTranslate } from '../../i18n/index.js'
 import clsx from 'clsx'
-import { memo } from 'react'
-import { IconDownloadOutline16, IconRefreshOutline16, IconWarningOutline16 } from '../base/icons.js'
+import { memo, useMemo, useState } from 'react'
+import { getProvider } from '../../config/providers.js'
+import { useTranslate } from '../../i18n/index.js'
 import { describeReply } from '../../services/chat/describe.js'
 import { downloadMessageMarkdown } from '../../services/chat/exportMarkdown.js'
+import { useSessionMarginThreads } from '../../services/chat/marginThreads.js'
 import { canContinueReply } from '../../services/chat/reply.js'
-import { continueReply, regenerateReply } from '../../services/chat/store.js'
-import { stopReadAloud } from '../../services/speech/readAloud.js'
+import { continueReply, regenerateReply, useChatStore } from '../../services/chat/store.js'
 import type { AssistantMessage as AssistantMessageType } from '../../services/chat/types.js'
-import { openSettings } from '../settings/settingsDialogState.js'
 import { useSettings } from '../../services/settings.js'
-import { IconButton } from '../base/IconButton.js'
+import { stopReadAloud } from '../../services/speech/readAloud.js'
 import { Button } from '../base/Button.js'
+import { IconDownloadOutline16, IconRefreshOutline16, IconWarningOutline16 } from '../base/icons.js'
+import { IconButton } from '../base/IconButton.js'
 import { showToast } from '../base/toastState.js'
+import { openMarginDrawer } from '../drawer/drawerState.js'
 import { Markdown } from '../markdown/Markdown.js'
 import { SiteThumbnails } from '../search/SiteLogo.js'
 import { toggleSearchPanel, useSearchPanel } from '../search/searchPanelState.js'
-import { ReadAloudButton } from './ReadAloudButton.js'
-import { CopyButton } from './CopyButton.js'
-import { ReplyArea } from './ReplyArea.js'
-import { useReplyView } from './useReplyView.js'
+import { openSettings } from '../settings/settingsDialogState.js'
+import { BranchDiffModal } from './BranchDiffModal.js'
 import {
   BranchSwitcher,
   type MessageVersions,
   type SelectMessageVersion,
 } from './BranchSwitcher.js'
+import { CopyButton } from './CopyButton.js'
+import { ReadAloudButton } from './ReadAloudButton.js'
+import { ReplyArea } from './ReplyArea.js'
+import { SwarmSnapshotBanner } from './SwarmCards.js'
+import { useReplyView } from './useReplyView.js'
 import styles from './AssistantMessage.module.css'
 
 const TOP_UP_URL = 'https://platform.deepseek.com/top_up'
@@ -45,16 +50,32 @@ export const AssistantMessage = memo(function AssistantMessage({
   busy: boolean
   versions: MessageVersions
   onSelectVersion: SelectMessageVersion
-  /** 蜂群气泡不提供重新生成：成员不是可见分支，重新生成会破坏轮次结构 */
 }) {
   const t = useTranslate()
   const view = useReplyView(message, streaming)
   const panelEntry = useSearchPanel((state) => state.entry)
-  // 朗读走 DeepSeek 专有的语音接口：只有 DeepSeek 产出的回复才提供入口
   const currentProviderId = useSettings((state) => state.providerId)
   const readAloudAvailable = (message.providerId ?? currentProviderId) === 'deepseek'
+  const sessionThreads = useSessionMarginThreads(sessionId)
+  const hostThreads = useMemo(
+    () => sessionThreads.filter((thread) => thread.hostMessageId === message.id),
+    [sessionThreads, message.id]
+  )
+  const [diffOpen, setDiffOpen] = useState(false)
+  const sessionMessages = useChatStore(
+    (state) => state.sessionCache[sessionId]?.messages ?? null
+  )
+  const siblingAssistants = useMemo(() => {
+    if (!diffOpen || !sessionMessages || versions.ids.length < 2) {
+      return []
+    }
+    const idSet = new Set(versions.ids)
+    return sessionMessages.filter(
+      (item): item is AssistantMessageType => item.role === 'assistant' && idSet.has(item.id)
+    )
+  }, [diffOpen, sessionMessages, versions.ids])
+
   const notice = streaming ? null : describeReply(message)
-  // 安全拒绝：已下发的思考与正文按协议丢弃，只显示模板答复。
   const refused = message.stopReason === 'refusal'
   const answer = refused ? null : view.answer
   const responseText = [answer?.text, notice?.presentation === 'response' ? notice.text : null]
@@ -63,8 +84,20 @@ export const AssistantMessage = memo(function AssistantMessage({
   const copyText = responseText || notice?.text
   const waiting = streaming && view.steps.length === 0 && !view.answer && !message.thinking
   const summaryEntry = `${message.id}-summary`
+  const modelLabel = message.model
+    ? `${getProvider(message.providerId ?? currentProviderId).label} · ${message.model}`
+    : undefined
+
   return (
-    <div className={styles.message}>
+    <div className={styles.message} data-message-id={message.id}>
+      {message.swarmSnapshot ? (
+        <SwarmSnapshotBanner
+          sessionId={sessionId}
+          hostMessageId={message.id}
+          snapshot={message.swarmSnapshot}
+          busy={busy}
+        />
+      ) : null}
       {refused ? null : (
         <ReplyArea
           message={message}
@@ -74,14 +107,25 @@ export const AssistantMessage = memo(function AssistantMessage({
         />
       )}
       {answer ? (
-        <Markdown
-          className="ds-assistant-message-main-content"
-          content={answer.markdown}
-          loading={streaming}
-          cacheKey={message.id}
-          disableLink={false}
-          sources={view.sources}
-        />
+        <div
+          data-assistant-body-id={message.id}
+          data-assistant-label={modelLabel ?? ''}
+        >
+          <Markdown
+            className="ds-assistant-message-main-content"
+            content={answer.markdown}
+            loading={streaming}
+            cacheKey={message.id}
+            disableLink={false}
+            sources={view.sources}
+            messageContext={{
+              sessionId,
+              messageId: message.id,
+              role: 'assistant',
+              label: modelLabel,
+            }}
+          />
+        </div>
       ) : null}
       {waiting ? (
         <div className={styles.waiting}>
@@ -147,7 +191,21 @@ export const AssistantMessage = memo(function AssistantMessage({
       ) : null}
       {streaming ? null : (
         <div className={styles.bottom}>
-          <BranchSwitcher versions={versions} disabled={busy} onSelect={onSelectVersion} />
+          <BranchSwitcher
+            versions={versions}
+            disabled={busy}
+            onSelect={onSelectVersion}
+            onOpenDiff={versions.ids.length >= 2 ? () => setDiffOpen(true) : undefined}
+          />
+          {hostThreads.length > 0 ? (
+            <button
+              type="button"
+              className={styles.marginBadge}
+              onClick={() => openMarginDrawer(hostThreads[0].id)}
+            >
+              {t('marginThreadCount', { count: String(hostThreads.length) })}
+            </button>
+          ) : null}
           <div className={clsx(styles.actions, isLast && styles.alwaysShow)}>
             {copyText ? <CopyButton text={copyText} /> : null}
             {copyText ? (
@@ -174,18 +232,16 @@ export const AssistantMessage = memo(function AssistantMessage({
             {responseText && !refused && readAloudAvailable ? (
               <ReadAloudButton messageId={message.id} text={responseText} />
             ) : null}
-            {(
-              <IconButton
-                icon={<IconRefreshOutline16 />}
-                tooltip={t('regenerate')}
-                tooltipPlacement="bottom"
-                disabled={busy || refused}
-                onClick={() => {
-                  stopReadAloud()
-                  regenerateReply(sessionId, message.id)
-                }}
-              />
-            )}
+            <IconButton
+              icon={<IconRefreshOutline16 />}
+              tooltip={t('regenerate')}
+              tooltipPlacement="bottom"
+              disabled={busy || refused}
+              onClick={() => {
+                stopReadAloud()
+                regenerateReply(sessionId, message.id)
+              }}
+            />
           </div>
           {isLast && canContinueReply(message) ? (
             <Button
@@ -203,6 +259,13 @@ export const AssistantMessage = memo(function AssistantMessage({
           ) : null}
         </div>
       )}
+      {diffOpen && siblingAssistants.length >= 2 ? (
+        <BranchDiffModal
+          siblings={siblingAssistants}
+          currentId={message.id}
+          onClose={() => setDiffOpen(false)}
+        />
+      ) : null}
     </div>
   )
 })

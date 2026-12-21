@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { ApiError, verifyApiKey } from '../../services/api/client.js'
+import { ApiError, syncDynamicModels, verifyApiKey } from '../../services/api/client.js'
 import { classifyApiError } from '../../services/api/errors.js'
-import { setApiKey } from '../../services/settings.js'
+import { saveProviderApiKey } from '../../services/keyring.js'
+import { useSettings } from '../../services/settings.js'
 import { useTranslate } from '../../i18n/index.js'
 
-/** 输入 API Key 后先用 GET /models 校验，通过才保存 */
+/** 输入 API Key 后先通过当前厂商适配器校验，通过才保存；动态模型厂商保存后顺带拉取可用模型 */
 export const useApiKeyForm = (onSaved?: () => void) => {
   const t = useTranslate()
   const [value, setValue] = useState('')
@@ -34,15 +35,22 @@ export const useApiKeyForm = (onSaved?: () => void) => {
     if (!apiKey || verifying) {
       return
     }
+    const targetProviderId = useSettings.getState().providerId
     setVerifying(true)
     setFailure(null)
     try {
-      await verifyApiKey(apiKey)
-      setApiKey(apiKey)
+      await verifyApiKey(apiKey, undefined, targetProviderId)
+      if (useSettings.getState().providerId !== targetProviderId) {
+        return
+      }
+      await saveProviderApiKey(targetProviderId, apiKey)
       setValue('')
       onSaved?.()
+      void syncDynamicModels(targetProviderId, apiKey, true)
     } catch (e) {
-      setFailure({ cause: e })
+      if (useSettings.getState().providerId === targetProviderId) {
+        setFailure({ cause: e })
+      }
     } finally {
       setVerifying(false)
     }

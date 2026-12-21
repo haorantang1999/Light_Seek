@@ -58,8 +58,10 @@ export const isChatModel = (id: string): boolean => {
 export type FetchedModel = {
   id: string
   label?: string
-  recommendedApi?: 'anthropic' | 'openai'
+  recommendedApi?: 'anthropic' | 'openai' | 'responses' | 'gemini'
   thinking?: ThinkingMode
+  thinkingApi?: 'adaptive' | 'budget'
+  effortValues?: string[]
   inputModalities?: ModelSpec['inputModalities']
 }
 
@@ -84,7 +86,7 @@ export interface ModelConfig {
    */
   thinking?: 'toggle' | 'forced'
   /** 多协议厂商（如 OpenCode Go）按模型推荐的接口协议 */
-  recommendedApi?: 'anthropic' | 'openai'
+  recommendedApi?: 'anthropic' | 'openai' | 'responses' | 'gemini'
   /** 上下文窗口上限（token） */
   context?: number
   /** 输出上限（token） */
@@ -303,32 +305,13 @@ export const PROVIDERS: ProviderConfig[] = [
     id: 'opencode-go',
     label: 'OpenCode Go (Beta)',
     apiOrigin: 'https://opencode.ai/inference/go',
-    defaultModel: 'kimi-k2.5',
+    // OpenCode Go 模型目录动态轮换，不硬编码易过期预置；统一从公开 /v1/models 拉取
+    defaultModel: '',
     enabled: true,
     experimental: true,
     publicModels: true,
     channel: 'rust',
-    models: [
-      {
-        id: 'kimi-k2.5',
-        label: 'Kimi K2.5 (Go)',
-        recommendedApi: 'anthropic',
-        vision: true,
-        inputModalities: ['text', 'image'],
-      },
-      {
-        id: 'glm-5',
-        label: 'GLM-5 (Go)',
-        recommendedApi: 'anthropic',
-        vision: false,
-      },
-      {
-        id: 'minimax-m2.5',
-        label: 'MiniMax M2.5 (Go)',
-        recommendedApi: 'anthropic',
-        vision: false,
-      },
-    ],
+    models: [],
     auth: 'bearer',
     effortField: 'output_config',
     effortMap: { low: 'low', medium: 'medium', high: 'high', max: 'max' },
@@ -380,7 +363,11 @@ export const supportsQwenSearch = (modelId: string): boolean => {
  * toggle 显示开关并下发 thinking；forced 表示模型强制思考，不能传 disabled；
  * none 表示该模型在当前通道不支持思考参数。
  */
-export const modelThinkingMode = (providerId: string, modelId?: string): ThinkingMode => {
+export const modelThinkingMode = (
+  providerId: string,
+  modelId?: string,
+  fetched?: FetchedModel
+): ThinkingMode => {
   const provider = getProvider(providerId)
   const id = modelId ?? provider.defaultModel
   const model = provider.models.find((item) => item.id === id)
@@ -389,6 +376,9 @@ export const modelThinkingMode = (providerId: string, modelId?: string): Thinkin
   }
   if (model?.thinking === 'toggle') {
     return 'toggle'
+  }
+  if (fetched?.thinking) {
+    return fetched.thinking
   }
   if (provider.openai) {
     return supportsQwenThinkingControl(id) ? 'toggle' : 'none'
@@ -439,6 +429,8 @@ export const getModelSpec = (
     output: preset?.output ?? provider.maxTokens,
     inputModalities,
     thinking: preset ? modelThinkingMode(provider.id, id) : (fetched?.thinking ?? modelThinkingMode(provider.id, id)),
+    ...(fetched?.thinkingApi ? { thinkingApi: fetched.thinkingApi } : {}),
+    ...(fetched?.effortValues ? { effortValues: fetched.effortValues } : {}),
     search: searchMode,
     tools: provider.deepseekExtensions ? modelSupportsServerTools(provider.id, id) : false,
     recommendedApi,

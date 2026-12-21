@@ -12,10 +12,12 @@ export const BranchSwitcher = ({
   versions,
   disabled,
   onSelect,
+  onOpenDiff,
 }: {
   versions: MessageVersions
   disabled: boolean
   onSelect: SelectMessageVersion
+  onOpenDiff?: () => void
 }) => {
   const t = useTranslate()
   const anchorRef = useRef<HTMLDivElement>(null)
@@ -51,6 +53,16 @@ export const BranchSwitcher = ({
         disabled={disabled || index >= ids.length - 1}
         onClick={() => select(ids[index + 1])}
       />
+      {onOpenDiff ? (
+        <button
+          type="button"
+          className={styles.diffBtn}
+          disabled={disabled}
+          onClick={onOpenDiff}
+        >
+          {t('branchDiffButton')}
+        </button>
+      ) : null}
     </div>
   )
 }

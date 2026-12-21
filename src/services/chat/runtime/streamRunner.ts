@@ -2,19 +2,25 @@ import { getProvider } from '../../../config/providers.js'
 import { ApiError, streamChatEvents } from '../../api/client.js'
 import { isRetryableApiError } from '../../api/errors.js'
 import { describeUploadError } from '../../attachments.js'
-import { useSettings } from '../../settings.js'
+import { defaultModelFor, useSettings } from '../../settings.js'
 import { prefetchUrlsContext } from '../../urlPrefetch.js'
 import { createLatestReminder } from '../latestReminder.js'
-import { applyChatEvent, getReplyText, settleReply, toRequestMessages } from '../reply.js'
+import { resolveChatLens } from '../lenses.js'
+import { applyChatEvent, getReplyText, settleReply } from '../reply.js'
 import type { AssistantMessage } from '../types.js'
-import { prepareRequest, reuploadInvalidatedFiles, waitForRetry } from './requestPrep.js'
+import {
+  buildMainBranchRequestMessages,
+  composeSystemPrompt,
+  prepareRequest,
+  reuploadInvalidatedFiles,
+  waitForRetry,
+} from './requestPrep.js'
 import { persist } from './sessionPersistence.js'
 import {
   currentModel,
   FILE_RETRY_LIMIT,
   getSession,
   runtimeState,
-  SYSTEM_PROMPT,
   toReplyError,
   updateReply,
   useChatStore,
@@ -62,7 +68,7 @@ export const streamReply = async (
           initial.model ??
           (providerId === useSettings.getState().providerId
             ? currentModel()
-            : getProvider(providerId).defaultModel)
+            : defaultModelFor(providerId))
         const prepared = await prepareRequest(
           sessionId,
           request,
@@ -83,22 +89,19 @@ export const streamReply = async (
           !prepared.prefix && !getProvider(providerId).deepseekExtensions
             ? await prefetchUrlsContext(prepared.question.content, controller.signal)
             : ''
-        const questionForRequest = urlContext
-          ? { ...prepared.question, content: `${prepared.question.content}\n\n${urlContext}` }
-          : prepared.question
-        const messages = toRequestMessages(
-          prepared.history,
-          questionForRequest,
-          prepared.prefix,
-          initial.thinking ?? false,
-          latestReminder
-        )
+        const messages = buildMainBranchRequestMessages(prepared.history, prepared.question, {
+          prefix: prepared.prefix,
+          thinking: initial.thinking ?? false,
+          latestReminder,
+          urlContext,
+        })
+        const activeLens = resolveChatLens(initial.lensId ?? getSession(sessionId)?.activeLensId)
         const events = streamChatEvents(
           readApiKey(),
           {
             model: requestModel,
-            // 仅 DeepSeek 携带其官方身份系统提示，避免非 DeepSeek 厂商收到错误身份声明
-            system: providerId === 'deepseek' ? SYSTEM_PROMPT : '',
+            // 严格身份隔离：仅 DeepSeek 携带官方身份提示，透镜风格约束独立拼接不污染其他厂商身份
+            system: composeSystemPrompt(providerId, activeLens),
             messages,
             thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
             search: initial.search ?? false,
@@ -192,7 +195,7 @@ export const streamReply = async (
         reply.model ??
         (providerId === useSettings.getState().providerId
           ? currentModel()
-          : getProvider(providerId).defaultModel)
+          : defaultModelFor(providerId))
       triggerFallbackTitle(
         {
           sessionId,

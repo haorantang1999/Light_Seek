@@ -573,3 +573,48 @@ export const IconSwarmOutline16 = () => (
     <circle cx={12.25} cy={11.75} r={2} fill="currentColor" />
   </svg>
 )
+
+/** 并排竞技场：左右分栏对比视窗 */
+export const IconArenaOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect
+      x={1.75}
+      y={2.5}
+      width={5.25}
+      height={11}
+      rx={1.5}
+      stroke="currentColor"
+      strokeWidth={1.35}
+    />
+    <rect
+      x={9}
+      y={2.5}
+      width={5.25}
+      height={11}
+      rx={1.5}
+      stroke="currentColor"
+      strokeWidth={1.35}
+    />
+  </svg>
+)
+
+/** 对话透镜（/slash 指令）：圆角斜杠徽标 */
+export const IconLensOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect
+      x={1.75}
+      y={2.5}
+      width={12.5}
+      height={11}
+      rx={2.5}
+      stroke="currentColor"
+      strokeWidth={1.35}
+    />
+    <path
+      d="M9.6 5.2L6.4 10.8"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinecap="round"
+    />
+  </svg>
+)

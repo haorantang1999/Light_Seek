@@ -41,6 +41,7 @@ export const UserMessage = memo(function UserMessage({
 }) {
   const t = useTranslate()
   const [editing, setEditing] = useState(false)
+  const [quotesExpanded, setQuotesExpanded] = useState(false)
   const [draft, setDraft] = useState(message.content)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const isMobile = useIsMobile()
@@ -62,7 +63,41 @@ export const UserMessage = memo(function UserMessage({
   }
 
   return (
-    <div className={clsx(styles.container, isFirst && styles.isFirst)}>
+    <div className={clsx(styles.container, isFirst && styles.isFirst)} data-message-id={message.id}>
+      {message.quotes && message.quotes.length > 0 ? (
+        <div className={styles.quotesGroup}>
+          <button
+            type="button"
+            className={styles.quotesToggle}
+            aria-expanded={quotesExpanded}
+            onClick={() => setQuotesExpanded((value) => !value)}
+          >
+            <span>{t('quoteTrayCount', { count: String(message.quotes.length) })}</span>
+            <span>{quotesExpanded ? t('swarmCollapse') : t('swarmExpand')}</span>
+          </button>
+          {quotesExpanded ? (
+            <div className={styles.quotesList}>
+              {message.quotes.map((quote, idx) => (
+                <div key={quote.id} className={styles.quoteCard}>
+                  <div className={styles.quoteMeta}>
+                    #{idx + 1}{' '}
+                    {quote.sourceLabel ??
+                      t(
+                        quote.sourceRole === 'user'
+                          ? 'quoteTraySourceUser'
+                          : 'quoteTraySourceAssistant'
+                      )}
+                    {quote.lineRange
+                      ? ` · L${quote.lineRange[0]}–${quote.lineRange[1]}`
+                      : ''}
+                  </div>
+                  <pre className={styles.quoteText}>{quote.text}</pre>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       {message.files.length > 0 ? (
         <div
           className={clsx(

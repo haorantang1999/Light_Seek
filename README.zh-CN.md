@@ -9,7 +9,7 @@
 
 [English](README.md) | 简体中文
 
-**打开即聊，模型随选。** Light_Seek 是一款为 Windows 打造的轻量桌面 AI 聊天应用：把 DeepSeek、MiniMax、Kimi、Qwen、GLM 装进同一扇窗口，用完即走，不用部署后端，也不用来回切换网页。
+**打开即聊，模型随选。** Light_Seek 是一款为 Windows 打造的轻量桌面 AI 聊天应用：把 DeepSeek、MiniMax、Kimi、Qwen、GLM 与 OpenCode Go (Beta) 装进同一扇窗口，用完即走，不用部署后端，也不用来回切换网页。
 
 > 基于 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT License）二次开发，保留成熟的聊天界面与流式链路，扩展了 Tauri 桌面外壳、多厂商适配层、蜂群模式和全厂商附件等能力。
 
@@ -43,13 +43,13 @@ Light_Seek 选择从反方向做产品：**不做 Agent 平台，也不替你接
 - **聊天细节做满**：深度思考、思考强度、智能搜索、链接阅读、来源引用、多轮分支、编辑重答、继续生成、草稿保留、提示词增强、语音输入与朗读。
 - **全厂商附件**：图片、PDF、文本文件拖进对话框即可发送。DeepSeek 使用 Files API，其余厂商自动内联（图片、PDF 转 base64，文本抽正文）。
 - **顺手的管理与输出**：多会话、自动标题、重命名与删除；Markdown、代码高亮、KaTeX 公式、Mermaid 图表；支持复制、朗读和下载 Markdown（单条回答 / 当前分支 / 整个会话）。
-- **本地优先的桌面应用**：Tauri 2 原生窗口，启动快、占用低；会话与附件保存在本机 IndexedDB，设置与 API Key 保存在本机 localStorage；支持历史对话 ZIP 导入导出（兼容 DeepSeek 导出的历史文件）。
+- **本地优先且经过安全加固的桌面应用**：Tauri 2 原生窗口，支持全局快捷键悬浮快问（`Alt+Space`）、全分支秒搜（`Ctrl+K`）、Windows 凭据管理器加密存储 API Key、严格 CSP 与厂商域名白名单；支持历史对话 ZIP v4 导入导出（向下兼容 v1–v3 与 DeepSeek 历史文件）。
 - **好看也好用**：简体中文 / English，浅色 / 深色主题，7 套主题色，适配窄窗口与移动端布局。
 
 ## 快速开始
 
-1. 前往 [Releases](https://github.com/haorantang1999/Light_Seek/releases/latest) 下载最新安装包（`Light_Seek_0.1.4_x64-setup.exe`）或免安装的 `Light_Seek.exe`。
-2. 首次启动后在「设置 → 通用设置」为要使用的厂商填写 API Key（每家厂商各存一份，仅保存在本机）。
+1. 前往 [Releases](https://github.com/haorantang1999/Light_Seek/releases/latest) 下载最新安装包（`Light_Seek_0.2.0_x64-setup.exe`）或免安装的 `Light_Seek.exe`。
+2. 首次启动后在「设置 → 通用设置」为要使用的厂商填写 API Key（桌面端加密存入 Windows 凭据管理器，绝不离开本机）。
 3. 在输入框下方选择厂商与模型，直接开始对话。
 4. 体验蜂群模式：点亮输入框里的「蜂群模式」开关（或输入 `/swarm` 前缀），发送问题后在阵容弹窗里选择成员与主导模型，点击「开始」。
 
@@ -59,14 +59,14 @@ Light_Seek 选择从反方向做产品：**不做 Agent 平台，也不替你接
 
 | 功能 | 说明 |
 | --- | --- |
-| 多厂商对话 | DeepSeek、MiniMax、Kimi、Qwen、GLM，在聊天框内直接切换 |
-| 蜂群模式 | 同一 prompt 分发给 2–6 个自选模型（可跨厂商），卡片流式显示，主导模型汇总 |
-| 思考与搜索 | 深度思考开关、思考强度（低 / 中 / 高 / 最高）、智能搜索、来源引用 |
-| 附件 | 图片 5 MB、PDF 10 MB、文本 1 MB 以内；全厂商可用 |
-| 会话管理 | 多会话、自动标题、编辑、重新生成、分支切换、继续生成 |
-| 导出 | 复制、朗读、下载 Markdown（单条 / 当前分支 / 整个会话） |
-| 个性化 | 中英文、明暗主题、7 套主题色、提示词增强、语音输入与朗读 |
-| 模型发现 | 设置页一键获取模型，自动过滤语音 / 图像 / 向量等非对话模型 |
+| 多厂商对话 | DeepSeek、MiniMax、Kimi、Qwen、GLM 与 OpenCode Go（Beta，4 协议 32 模型），在聊天框内直接切换 |
+| 蜂群模式 v2 | 同一 prompt 分发给 2–6 个跨厂商模型，可选第二轮匿名交叉质询（`方案 A/B/C`）、快照落库与成员一键「扶正为分支」 |
+| 并排盲测竞技场 | 携完整多轮历史并发对比 2–3 个模型，支持盲测掩码与一键选定胜出分支，其余栏保留为同父兄弟分支 |
+| 深度阅读与局部追问 | 划词页边旁注追问（主线零污染，支持一键并入主线）、跨消息引用托盘（最多 8 条）、兄弟分支 Diff 对比、长回复浮动大纲（TOC） |
+| 桌面原生与全文秒搜 | 全局热键悬浮快问小窗（`Alt+Space`，一键转入主窗口）、`Ctrl+K` 全分支本地秒搜（自动激活隐藏分支）、`/slash` 对话透镜 |
+| 只读微渲染沙盒 | 无同源权限 `<iframe>` 实时预览 HTML/SVG（默认零外网）、小 SVG 气泡内联与导出、GFM 表格 TSV/带 BOM CSV/Markdown、代码块行号引用与 `diff` 复制纯净变更后代码 |
+| 附件与公网读链接 | 图片 5 MB、PDF 10 MB（不支持原生 PDF 时由 `pdfjs-dist` 客户端抽正文）、文本 1 MB；桌面端 Rust 安全抓取公网 URL（SSRF + DNS 二次校验） |
+| 安全存储与导出 | Windows 凭据管理器加密存储 API Key（自动迁移旧明文 + 固定掩码）、收紧 CSP 与白名单、ZIP v4 备份（兼容 v1–v3）及带 `<details>` 选项的 Markdown 导出 |
 
 ## 开发与构建
 
@@ -129,22 +129,17 @@ export const PROVIDERS: ProviderConfig[] = [
 
 ## 已知限制
 
-- **API Key 明文存储**：保存在 WebView 的 localStorage 中，未加密。设置页已提示「仅保存在本机」，后续计划改用系统凭据管理器。
-- **模型多模态能力未逐个标注**：预设模型的 `vision` 标记都缺省（按支持处理），非多模态模型会在服务端报错而不是本地拦截。
-- **内联附件未逐家实测**：各厂商是否接受 base64 图片 / PDF 仍需真实 Key 验证；Qwen 走 OpenAI 通道时内联 PDF 会被丢弃。
-- **部分模型不支持部分参数**：例如 `deepseek-v4-pro` 不支持服务端工具与标题生成，Qwen 通道下第三方模型的 `thinking_budget` 不被接受——已按模型裁剪，遇到新报错需在 `providers.ts` 补标记。
-- **蜂群成员只看这条 prompt**：不带会话上下文；成员回答保存在本次运行的卡片面板中，汇总成功后自动关闭，失败或手动停止时保留，可回看和复制，但不写入会话与导出。
-- **强制思考模型无法关闭思考**：MiniMax M4 等模型会先输出思考过程，卡片会展示「思考中」与推理内容。
+- **纯浏览器开发模式 Key 存储**：桌面端已通过 Windows 凭据管理器（`keyring`）加密存储 API Key；仅纯 Web 浏览器开发模式下回退 `localStorage`。
 - **语音仅 DeepSeek**：依赖其专有 ASR / TTS 接口。
+- **强制思考模型无法关闭思考**：MiniMax M4、Kimi K3 等模型会先输出推理过程。
+- **OpenCode Go 属实验性 BYOK**：部分贡献者免费模型可能受工作区隐私策略限制，需在 OpenCode 控制台按需开启对应选项。
 - **需要 WebView2 Runtime**：Windows 10/11 自带。
 
 ## 数据与隐私
 
-API Key 和设置保存在本机 localStorage，会话及附件原件保存在本机 IndexedDB。发送对话、上传附件和使用语音功能时，相应内容会提交给你配置的 API 服务。
+桌面端 API Key 加密保存在 Windows 凭据管理器中（绝不进入日志与导出文件；旧版 `localStorage` 明文 Key 在首次启动自动迁移并回读校验成功后清除）。界面偏好保存在本机 `localStorage`，会话、旁注线程、全文索引及附件原件均保存在本机 IndexedDB（`DB_VERSION = 12`）。
 
-设置中的历史导入导出使用 ZIP 格式。导入会在确认并校验成功后替换全部本地会话和附件；导出包含会话与本地可用的图片原件，不包含 API Key、设置或非图片附件原件。
-
-蜂群成员的回答只存在于运行期间的卡片里，不写入会话，也不会出现在导出中。
+设置中的历史导入导出使用 ZIP v4 格式（完全向下兼容 v1–v3）。导入采用暂存区校验 + 单事务原子替换；导出包含会话树、蜂群快照、旁注线程与本地可用的图片原件，严格不包含 API Key 或任何账号设置。
 
 ## 关键词 / Topics
 

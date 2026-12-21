@@ -4,7 +4,7 @@ import {
   type FetchedModel,
   type ProviderConfig,
 } from '../../config/providers.js'
-import { useSettings } from '../settings.js'
+import { defaultModelFor, setFetchedModels, useSettings } from '../settings.js'
 import { resizeUploadImage } from '../../utils/resizeUploadImage.js'
 import {
   anthropicBase,
@@ -19,6 +19,7 @@ import {
   type HttpFetcher,
   type RequestPurpose,
 } from './adapters/index.js'
+import { setPreferRustForBrowserChannel } from './adapters/http.js'
 import { legacyEventToChatEvent, type ChatEvent } from './events.js'
 import type {
   CreateMessageRequest,
@@ -34,6 +35,7 @@ export { ApiError, type ApiErrorKind, type ChatEvent }
 setSavedModelResolver((providerId, modelId) =>
   useSettings.getState().fetchedModels[providerId]?.find((item) => item.id === modelId)
 )
+setPreferRustForBrowserChannel(() => useSettings.getState().qwenRustChannel)
 
 /** 当前生效的提供方；随设置中的 providerId 变化 */
 const currentProvider = (): ProviderConfig => getProvider(useSettings.getState().providerId)
@@ -56,12 +58,21 @@ export const request = async (
 }
 
 /** 用一次最小请求校验 API Key；委托当前提供方的 adapter */
-export const verifyApiKey = async (apiKey: string, signal?: AbortSignal): Promise<void> => {
-  const provider = currentProvider()
+export const verifyApiKey = async (
+  apiKey: string,
+  signal?: AbortSignal,
+  providerId?: string
+): Promise<void> => {
+  const provider = providerId ? getProvider(providerId) : currentProvider()
   const adapter = getAdapter(provider.id)
+  const { model, fetchedModels } = useSettings.getState()
+  const modelId =
+    provider.defaultModel ||
+    (provider.id === useSettings.getState().providerId ? (model ?? '') : '') ||
+    defaultModelFor(provider.id, fetchedModels)
   const ctx = buildRequestContext({
     providerId: provider.id,
-    modelId: provider.defaultModel,
+    modelId,
     apiKey,
     purpose: 'verify',
   })
@@ -72,8 +83,12 @@ export const verifyApiKey = async (apiKey: string, signal?: AbortSignal): Promis
  * 「一键获取模型」：委托当前提供方的 adapter 拉取并过滤模型列表，
  * 返回兼容的 FetchedModel 数组（保留现有 localStorage 契约）。
  */
-export const fetchModels = async (apiKey: string, signal?: AbortSignal): Promise<FetchedModel[]> => {
-  const provider = currentProvider()
+export const fetchModels = async (
+  apiKey: string,
+  signal?: AbortSignal,
+  providerId?: string
+): Promise<FetchedModel[]> => {
+  const provider = providerId ? getProvider(providerId) : currentProvider()
   const adapter = getAdapter(provider.id)
   if (!adapter.listModels) {
     throw new ApiError('http', { key: 'modelsUnsupportedByProvider' })
@@ -84,8 +99,56 @@ export const fetchModels = async (apiKey: string, signal?: AbortSignal): Promise
     ...(spec.label && spec.label !== spec.id ? { label: spec.label } : {}),
     ...(spec.recommendedApi ? { recommendedApi: spec.recommendedApi } : {}),
     ...(spec.thinking ? { thinking: spec.thinking } : {}),
+    ...(spec.thinkingApi ? { thinkingApi: spec.thinkingApi } : {}),
+    ...(spec.effortValues && spec.effortValues.length > 0
+      ? { effortValues: spec.effortValues }
+      : {}),
     ...(spec.inputModalities.length > 0 ? { inputModalities: spec.inputModalities } : {}),
   }))
+}
+
+const inFlightModelSync = new Map<string, Promise<void>>()
+
+/**
+ * 为无预置模型的动态厂商（如 OpenCode Go）按需拉取一次官方模型列表并写入配置。
+ * 同厂商并发调用自动去重；失败静默降级，不影响已保存的 API Key 与主流程。
+ */
+export const syncDynamicModels = (
+  providerId?: string,
+  apiKeyOverride?: string,
+  force = false
+): Promise<void> => {
+  const state = useSettings.getState()
+  const pid = getProvider(providerId ?? state.providerId).id
+  const provider = getProvider(pid)
+  if (provider.models.length > 0 || !provider.modelsUrl) {
+    return Promise.resolve()
+  }
+  if (!force && (state.fetchedModels[pid]?.length ?? 0) > 0) {
+    return Promise.resolve()
+  }
+  const key = apiKeyOverride ?? state.apiKeys[pid] ?? ''
+  if (!key && !provider.publicModels) {
+    return Promise.resolve()
+  }
+  const existing = inFlightModelSync.get(pid)
+  if (existing) {
+    return existing
+  }
+  const task = fetchModels(key, undefined, pid)
+    .then((models) => {
+      if (models.length > 0) {
+        setFetchedModels(pid, models)
+      }
+    })
+    .catch(() => {
+      // 离线或临时波动时不打断用户，用户仍可手动点「一键获取模型」
+    })
+    .finally(() => {
+      inFlightModelSync.delete(pid)
+    })
+  inFlightModelSync.set(pid, task)
+  return task
 }
 
 /**
@@ -168,11 +231,14 @@ export const completeOnce = async (
   } = {}
 ): Promise<string> => {
   const provider = options.providerId ? getProvider(options.providerId) : currentProvider()
-  const { apiKey: currentKey, model } = useSettings.getState()
+  const { apiKey: currentKey, model, fetchedModels } = useSettings.getState()
   const apiKey = options.apiKey ?? currentKey ?? ''
   // 指定了厂商时不再回退到当前聊天模型（它属于另一家厂商）
   const modelId =
-    options.model ?? (options.providerId ? provider.defaultModel : (model ?? provider.defaultModel))
+    options.model ??
+    (options.providerId
+      ? defaultModelFor(provider.id, fetchedModels)
+      : (model ?? defaultModelFor(provider.id, fetchedModels)))
   const adapter = getAdapter(provider.id)
   if (!adapter.completeOnce) {
     throw new ApiError('protocol', { key: 'replyUnexpectedResponse' })

@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Light_Seek",
   "mainBinaryName": "Light_Seek",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "identifier": "com.lightseek.chat",
   "build": {
     "frontendDist": "../dist",
@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "Light_Seek",
         "width": 1000,
         "height": 720,
@@ -23,7 +24,7 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://dashscope.aliyuncs.com; frame-src 'self' data: blob:; worker-src 'self' blob:"
     }
   },
   "bundle": {

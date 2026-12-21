@@ -52,6 +52,17 @@ type Settings = {
   swarmManagerModel: string | null
   /** 蜂群汇总模型所属厂商；null 表示沿用当前厂商 */
   swarmManagerProvider: string | null
+  /** 蜂群第二轮匿名交叉质询开关（默认关闭） */
+  swarmCrossCritique: boolean
+  /** 悬浮快问窗全局快捷键（默认 Alt+Space） */
+  quickAskShortcut: string
+  /** 悬浮快问窗偏好厂商与模型（null 表示回退当前会话厂商/模型） */
+  quickAskProviderId: string | null
+  quickAskModel: string | null
+  /** Qwen 是否也走桌面原生 Rust HTTP 通道（便于统一系统代理与收紧 CSP） */
+  qwenRustChannel: boolean
+  /** 各厂商在系统凭据管理器中的配置状态（桌面端有值，避免 UI 依赖明文长度） */
+  keyringConfigured: Record<string, boolean>
 }
 
 const KEYS = {
@@ -73,6 +84,11 @@ const KEYS = {
   swarmManagerModel: 'chat-demo:swarm-manager-model',
   swarmMembers: 'chat-demo:swarm-members',
   swarmManagerProvider: 'chat-demo:swarm-manager-provider',
+  swarmCrossCritique: 'chat-demo:swarm-cross-critique',
+  quickAskShortcut: 'chat-demo:quick-ask-shortcut',
+  quickAskProviderId: 'chat-demo:quick-ask-provider',
+  quickAskModel: 'chat-demo:quick-ask-model',
+  qwenRustChannel: 'chat-demo:qwen-rust-channel',
 } as const
 
 const read = (key: string) => {
@@ -192,6 +208,8 @@ const initialFetchedModels = (): Record<string, FetchedModel[]> => {
             label?: unknown
             recommendedApi?: unknown
             thinking?: unknown
+            thinkingApi?: unknown
+            effortValues?: unknown
             inputModalities?: unknown
           }
           if (typeof record.id !== 'string' || !record.id.trim()) {
@@ -201,7 +219,12 @@ const initialFetchedModels = (): Record<string, FetchedModel[]> => {
           if (typeof record.label === 'string' && record.label.trim()) {
             model.label = record.label.trim()
           }
-          if (record.recommendedApi === 'anthropic' || record.recommendedApi === 'openai') {
+          if (
+            record.recommendedApi === 'anthropic' ||
+            record.recommendedApi === 'openai' ||
+            record.recommendedApi === 'responses' ||
+            record.recommendedApi === 'gemini'
+          ) {
             model.recommendedApi = record.recommendedApi
           }
           if (
@@ -210,6 +233,17 @@ const initialFetchedModels = (): Record<string, FetchedModel[]> => {
             record.thinking === 'none'
           ) {
             model.thinking = record.thinking
+          }
+          if (record.thinkingApi === 'adaptive' || record.thinkingApi === 'budget') {
+            model.thinkingApi = record.thinkingApi
+          }
+          if (Array.isArray(record.effortValues)) {
+            const efforts = record.effortValues.filter(
+              (v): v is string => typeof v === 'string' && v.trim().length > 0
+            )
+            if (efforts.length > 0) {
+              model.effortValues = efforts
+            }
           }
           if (Array.isArray(record.inputModalities)) {
             const allowed = new Set(['text', 'image', 'pdf', 'audio', 'video', 'file'])
@@ -296,6 +330,12 @@ export const useSettings = create<Settings>(() => {
     swarmMembers: initialSwarmMembers(),
     swarmManagerModel: read(KEYS.swarmManagerModel),
     swarmManagerProvider: read(KEYS.swarmManagerProvider),
+    swarmCrossCritique: read(KEYS.swarmCrossCritique) === 'true',
+    quickAskShortcut: read(KEYS.quickAskShortcut) || 'Alt+Space',
+    quickAskProviderId: read(KEYS.quickAskProviderId),
+    quickAskModel: read(KEYS.quickAskModel),
+    qwenRustChannel: read(KEYS.qwenRustChannel) === 'true',
+    keyringConfigured: {},
   }
 })
 
@@ -353,7 +393,7 @@ export const setEffort = (effort: Effort) => {
  * 传空数组表示清除该提供方的拉取结果，回落到预置列表。
  */
 export const setFetchedModels = (providerId: string, models: FetchedModel[]) => {
-  const { fetchedModels, model } = useSettings.getState()
+  const { fetchedModels, model, providerId: currentProviderId } = useSettings.getState()
   const seen = new Set<string>()
   const unique = models.filter((item) => {
     const id = item.id.trim()
@@ -369,15 +409,19 @@ export const setFetchedModels = (providerId: string, models: FetchedModel[]) => 
   }
   const next = Object.fromEntries(entries)
   write(KEYS.fetchedModels, JSON.stringify(next))
-  // 重新拉取后当前模型可能已不在列表里，落到该厂商的第一个模型
-  const options = allModelOptions(providerId, next)
-  const nextModel = options.some((item) => item.value === model)
-    ? model
-    : (options[0]?.value ?? null)
-  if (nextModel !== model) {
-    write(KEYS.model, nextModel)
+  // 异步拉取完成时用户可能已切到其他厂商，只更新当前厂商的选中模型
+  if (providerId === currentProviderId) {
+    const options = allModelOptions(providerId, next)
+    const nextModel = options.some((item) => item.value === model)
+      ? model
+      : (options[0]?.value ?? null)
+    if (nextModel !== model) {
+      write(KEYS.model, nextModel)
+    }
+    useSettings.setState({ fetchedModels: next, model: nextModel })
+  } else {
+    useSettings.setState({ fetchedModels: next })
   }
-  useSettings.setState({ fetchedModels: next, model: nextModel })
 }
 
 /** 聊天框可选的模型：当前厂商的预置模型 + 该厂商拉取到的模型 */
@@ -385,6 +429,21 @@ export const modelOptions = (
   providerId: string,
   fetched = useSettings.getState().fetchedModels
 ): { value: string; label: string }[] => allModelOptions(providerId, fetched)
+
+/**
+ * 某提供方的回退默认模型：优先使用预置 defaultModel；
+ * 无预置的动态模型提供方（如 OpenCode Go）回落到已拉取列表的第一项，未拉取时返回空串。
+ */
+export const defaultModelFor = (
+  providerId: string,
+  fetched = useSettings.getState().fetchedModels
+): string => {
+  const provider = getProvider(providerId)
+  if (provider.defaultModel) {
+    return provider.defaultModel
+  }
+  return fetched[provider.id]?.[0]?.id ?? ''
+}
 
 export const setTtsVoice = (ttsVoice: TtsVoice) => {
   write(KEYS.ttsVoice, ttsVoice)
@@ -425,9 +484,10 @@ export const setSiderCollapsed = (siderCollapsed: boolean) => {
 export const modelSupportsVision = (modelId?: string, providerId?: string): boolean => {
   const state = useSettings.getState()
   const pid = providerId ?? state.providerId
-  const provider = getProvider(pid)
   const id =
-    modelId ?? (pid === state.providerId ? state.model : null) ?? provider.defaultModel
+    modelId ??
+    (pid === state.providerId ? state.model : null) ??
+    defaultModelFor(pid, state.fetchedModels)
   const fetched = state.fetchedModels[pid]?.find((item) => item.id === id)
   return getModelSpec(pid, id, fetched).inputModalities.includes('image')
 }
@@ -448,4 +508,50 @@ export const setSwarmManagerModel = (swarmManagerModel: string | null, providerI
   write(KEYS.swarmManagerModel, swarmManagerModel)
   write(KEYS.swarmManagerProvider, swarmManagerModel ? (providerId ?? null) : null)
   useSettings.setState({ swarmManagerModel, swarmManagerProvider: providerId ?? null })
+}
+
+export const setSwarmCrossCritique = (swarmCrossCritique: boolean) => {
+  write(KEYS.swarmCrossCritique, String(swarmCrossCritique))
+  useSettings.setState({ swarmCrossCritique })
+}
+
+export const setQuickAskShortcut = (quickAskShortcut: string) => {
+  write(KEYS.quickAskShortcut, quickAskShortcut)
+  useSettings.setState({ quickAskShortcut })
+}
+
+export const setQuickAskPreference = (providerId: string | null, model: string | null) => {
+  write(KEYS.quickAskProviderId, providerId)
+  write(KEYS.quickAskModel, model)
+  useSettings.setState({ quickAskProviderId: providerId, quickAskModel: model })
+}
+
+export const setQwenRustChannel = (qwenRustChannel: boolean) => {
+  write(KEYS.qwenRustChannel, String(qwenRustChannel))
+  useSettings.setState({ qwenRustChannel })
+}
+
+/** 更新某个厂商的 API Key（用于系统凭据库回填或清除，支持指定 providerId） */
+export const setProviderApiKeyInMemory = (
+  providerId: string,
+  apiKey: string | null,
+  persistLocal = true
+) => {
+  const state = useSettings.getState()
+  const entries = Object.entries(state.apiKeys).filter(([id]) => id !== providerId)
+  if (apiKey !== null && apiKey !== '') {
+    entries.push([providerId, apiKey])
+  }
+  const next = Object.fromEntries(entries)
+  if (persistLocal) {
+    write(KEYS.apiKeys, JSON.stringify(next))
+  }
+  useSettings.setState({
+    apiKeys: next,
+    ...(providerId === state.providerId ? { apiKey: next[providerId] ?? null } : {}),
+  })
+}
+
+export const setKeyringStatuses = (statuses: Record<string, boolean>) => {
+  useSettings.setState({ keyringConfigured: { ...statuses } })
 }
