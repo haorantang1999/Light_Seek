@@ -5,13 +5,15 @@ export const MAX_MEMBERS = 6
 /** 蜂群成员：同一个 prompt 发给谁（厂商 + 模型） */
 export type SwarmMember = { providerId: string; model: string }
 
-/** 本轮阵容：成员 + 主导（汇总）模型 + 可选第二轮匿名交叉质询 */
+/** 本轮阵容：成员 + 主导（汇总）模型 + 可选第二轮匿名交叉质询 + 可选联网搜索 */
 export type SwarmRoster = {
   members: SwarmMember[]
   managerProvider: string
   managerModel: string
   /** 开启第二轮匿名交叉质询（+1 轮并发） */
   crossCritique?: boolean
+  /** 允许支持内置联网搜索的成员各自联网检索（未传时继承全局 search 开关） */
+  search?: boolean
 }
 
 const ANONYMOUS_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'] as const

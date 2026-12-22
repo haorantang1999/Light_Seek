@@ -11,6 +11,7 @@ import {
 import {
   defaultModelFor,
   modelOptions,
+  setSearch,
   setSwarmCrossCritique,
   setSwarmManagerModel,
   setSwarmMembers,
@@ -44,12 +45,14 @@ export const SwarmRosterModal = ({ sessionId }: { sessionId: string | null }) =>
   const savedManager = useSettings((state) => state.swarmManagerModel)
   const savedManagerProvider = useSettings((state) => state.swarmManagerProvider)
   const savedCrossCritique = useSettings((state) => state.swarmCrossCritique)
+  const globalSearch = useSettings((state) => state.search)
 
   const currentModel = model ?? defaultModelFor(providerId, fetchedModels)
   const [members, setMembers] = useState<SwarmMember[]>([])
   const [managerProvider, setManagerProvider] = useState(providerId)
   const [managerModel, setManagerModel] = useState(currentModel)
   const [crossCritique, setCrossCritique] = useState(savedCrossCritique)
+  const [enableSearch, setEnableSearch] = useState(globalSearch)
 
   /**
    * 记住的阵容可能来自旧版本：厂商已下线、模型已从列表移除时必须回落，
@@ -86,6 +89,7 @@ export const SwarmRosterModal = ({ sessionId }: { sessionId: string | null }) =>
       modelOptions(nextProvider, fetchedModels).some((item) => item.value === savedManager)
     setManagerModel(usable ? savedManager : defaultModelFor(nextProvider, fetchedModels))
     setCrossCritique(savedCrossCritique)
+    setEnableSearch(globalSearch)
     // 只在打开时初始化一次，避免覆盖用户刚改的值
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
@@ -165,8 +169,15 @@ export const SwarmRosterModal = ({ sessionId }: { sessionId: string | null }) =>
     setSwarmMembers(members)
     setSwarmManagerModel(managerModel, managerProvider)
     setSwarmCrossCritique(crossCritique)
+    setSearch(enableSearch)
     closeSwarmLineup()
-    sendMessage(sessionId, { members, managerProvider, managerModel, crossCritique })
+    sendMessage(sessionId, {
+      members,
+      managerProvider,
+      managerModel,
+      crossCritique,
+      search: enableSearch,
+    })
   }
 
   const picker = (
@@ -257,6 +268,17 @@ export const SwarmRosterModal = ({ sessionId }: { sessionId: string | null }) =>
           setManagerModel,
           t('swarmManagerModel')
         )}
+      </div>
+      <div className={styles.optionBox}>
+        <label className={styles.optionLabel}>
+          <input
+            type="checkbox"
+            checked={enableSearch}
+            onChange={(event) => setEnableSearch(event.target.checked)}
+          />
+          <span>{t('swarmSearchToggle')}</span>
+        </label>
+        <p className={styles.optionHint}>{t('swarmSearchHint')}</p>
       </div>
       <div className={styles.optionBox}>
         <label className={styles.optionLabel}>

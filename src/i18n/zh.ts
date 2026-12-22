@@ -292,6 +292,10 @@ export const zh = {
   sandboxOpaqueHint: '受限隔离源 · 不可访问本地数据与桌面接口',
 
   // v0.2 蜂群深化与分支 Diff
+  swarmSearchToggle: '成员启用各自内置联网搜索',
+  swarmSearchHint: '开启后支持联网的成员（DeepSeek Flash / MiniMax / Qwen）将各自调用本厂商联网检索，不支持的成员自动跳过',
+  swarmCardSearching: '联网搜索中…',
+  swarmCardSearchedCount: '已搜 {count} 条',
   swarmCrossCritiqueToggle: '开启匿名交叉质询（+1 轮并发）',
   swarmCrossCritiqueHint: '第二轮匿名编号为方案 A/B/C 互相挑刺（事实幻觉、边界遗漏、逻辑矛盾），耗时增加，适合严谨评审',
   swarmCritiquing: '成员正在匿名交叉质询…',

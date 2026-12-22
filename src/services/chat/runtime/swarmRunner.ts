@@ -1,9 +1,10 @@
-import { getProvider } from '../../../config/providers.js'
+import { getProvider, modelSupportsSearch } from '../../../config/providers.js'
 import { ApiError, completeOnce, streamChatEvents } from '../../api/client.js'
 import { isRetryableApiError } from '../../api/errors.js'
 import { describeUploadError } from '../../attachments.js'
 import { useSettings } from '../../settings.js'
 import { prefetchUrlsContext } from '../../urlPrefetch.js'
+import { createLatestReminder } from '../latestReminder.js'
 import {
   applyChatEvent,
   getReplyText,
@@ -12,6 +13,7 @@ import {
   toFileBlocks,
   toRequestMessages,
 } from '../reply.js'
+import { buildReplyView } from '../view.js'
 import {
   buildAnonymousCritiquePlan,
   CRITIQUE_SYSTEM,
@@ -32,6 +34,7 @@ import type {
   UserMessage,
 } from '../types.js'
 import {
+  applyQuotesToUserMessage,
   inlineLoader,
   inlineUser,
   prepareFiles,
@@ -84,7 +87,10 @@ export const runSwarm = async (
     runtimeState.titleRequests.add(controller)
   }
   set((state) => ({ streaming: { ...state.streaming, [sessionId]: controller } }))
-  const { apiKeys, effort } = useSettings.getState()
+  const settings = useSettings.getState()
+  const { apiKeys, effort } = settings
+  const swarmSearch = roster.search ?? settings.search
+  const latestReminder = createLatestReminder(settings)
   // 成员按设计不深度思考；强制思考的厂商无法关闭，用最低档尽量缩短思考时间
   const memberEffort = 'low' as const
   const cache: InlineCache = new Map()
@@ -175,12 +181,13 @@ export const runSwarm = async (
   try {
     const answers = await Promise.all(
       roster.members.map(async (member, index) => {
+        const memberSearch = swarmSearch && modelSupportsSearch(member.providerId, member.model)
         let draft: AssistantMessage = {
           ...createReply(),
           model: member.model,
           providerId: member.providerId,
           thinking: false,
-          search: false,
+          search: memberSearch,
           prefix: false,
         }
         const blockIndexes = new Map<number, number>()
@@ -189,11 +196,12 @@ export const runSwarm = async (
           const urlContext = !getProvider(member.providerId).deepseekExtensions
             ? await getSwarmUrlContext()
             : ''
+          const quotedQuestion = applyQuotesToUserMessage(prepared.question)
           const memberQuestion = urlContext
-            ? { ...prepared.question, content: `${prepared.question.content}\n\n${urlContext}` }
-            : prepared.question
-          const messages = toRequestMessages([], memberQuestion)
-          cards[index] = { ...cards[index], status: 'streaming' }
+            ? { ...quotedQuestion, content: `${quotedQuestion.content}\n\n${urlContext}` }
+            : quotedQuestion
+          const messages = toRequestMessages([], memberQuestion, undefined, false, latestReminder)
+          cards[index] = { ...cards[index], status: 'streaming', searching: false, searchCount: 0 }
           schedule()
           const events = streamChatEvents(
             apiKeys[member.providerId] ?? '',
@@ -202,7 +210,7 @@ export const runSwarm = async (
               system: '',
               messages,
               thinking: { type: 'disabled' },
-              search: false,
+              search: memberSearch,
               effort: memberEffort,
               ...(wantsTitle && index === 0 ? { title: { enabled: true } } : {}),
             },
@@ -215,18 +223,26 @@ export const runSwarm = async (
               applyStreamTitle(sessionId, event.title, controller)
             }
             draft = applyChatEvent(draft, event, Date.now(), blockIndexes)
+            const view = buildReplyView(draft, true)
+            const searching = view.steps.some(
+              (step) =>
+                (step.type === 'search' && step.status === 'wip') ||
+                (step.type === 'read_link' && step.links.some((link) => link.status === 'wip'))
+            )
             cards[index] = {
               ...cards[index],
               text: getReplyText(draft),
               thinking: getReplyThinking(draft),
+              searching,
+              searchCount: view.searchResults.length,
             }
             schedule()
           }
-          cards[index] = { ...cards[index], status: 'done' }
+          cards[index] = { ...cards[index], status: 'done', searching: false }
         } catch (error) {
           cards[index] = controller.signal.aborted
-            ? { ...cards[index], status: 'stopped' }
-            : { ...cards[index], status: 'error', error: toReplyError(error) }
+            ? { ...cards[index], status: 'stopped', searching: false }
+            : { ...cards[index], status: 'error', searching: false, error: toReplyError(error) }
         }
         schedule()
         return {

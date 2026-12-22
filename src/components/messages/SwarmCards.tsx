@@ -61,15 +61,22 @@ const SwarmCardView = memo(function SwarmCardView({
         {card.anonymousLabel ? (
           <span className={styles.anonBadge}>{card.anonymousLabel}</span>
         ) : null}
+        {card.searchCount && card.searchCount > 0 ? (
+          <span className={styles.searchBadge}>
+            {t('swarmCardSearchedCount', { count: String(card.searchCount) })}
+          </span>
+        ) : null}
         {card.text && card.status !== 'streaming' ? (
           <button type="button" className={styles.cardAction} onClick={() => void copy()}>
             {t('copy')}
           </button>
         ) : null}
         <span className={styles.cardStatus}>
-          {card.status === 'streaming' && !card.text && card.thinking
-            ? t('swarmCardThinking')
-            : t(CARD_STATUS_LABEL[card.status])}
+          {card.status === 'streaming' && !card.text && card.searching
+            ? t('swarmCardSearching')
+            : card.status === 'streaming' && !card.text && card.thinking
+              ? t('swarmCardThinking')
+              : t(CARD_STATUS_LABEL[card.status])}
         </span>
       </div>
       <div className={styles.cardBody}>
@@ -95,6 +102,8 @@ const SwarmCardView = memo(function SwarmCardView({
               </div>
             ) : null}
           </>
+        ) : card.status === 'streaming' && card.searching ? (
+          <span className={styles.placeholder}>{t('swarmCardSearching')}</span>
         ) : card.status === 'streaming' && card.thinking ? (
           <div className={styles.thinking}>
             <div className={styles.thinkingLabel}>{t('swarmCardThinkingLabel')}</div>

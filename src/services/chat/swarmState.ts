@@ -33,6 +33,10 @@ export type SwarmCard = {
   text: string
   /** 正在输出或已经输出的思考内容（强制思考模型会先思考再回答） */
   thinking?: string
+  /** 当前成员是否正在执行联网搜索 / 读链接工具 */
+  searching?: boolean
+  /** 本轮已检索到的网页来源数（用于卡片展示联网状态） */
+  searchCount?: number
   /** 失败原因与主对话回复使用同一结构，展示时走同一套本地化文案 */
   error?: AssistantMessage['error']
   /** 若开启第二轮交叉质询，记录其匿名编号（如「方案 A」）与质询意见 */

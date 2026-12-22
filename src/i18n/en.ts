@@ -310,6 +310,10 @@ export const en = {
   sandboxOpaqueHint: 'Opaque sandbox · No access to local storage or desktop IPC',
 
   // v0.2 Swarm v2 & Branch Diff
+  swarmSearchToggle: 'Enable built-in web search for members',
+  swarmSearchHint: 'Members with built-in search (DeepSeek Flash / MiniMax / Qwen) will use their provider web search; others automatically skip it.',
+  swarmCardSearching: 'Searching…',
+  swarmCardSearchedCount: '{count} sources',
   swarmCrossCritiqueToggle: 'Anonymous Cross-Critique (+1 round)',
   swarmCrossCritiqueHint: 'Runs a second anonymous round (Plan A/B/C) checking factual hallucinations, edge cases, and contradictions.',
   swarmCritiquing: 'Members are cross-critiquing anonymously…',

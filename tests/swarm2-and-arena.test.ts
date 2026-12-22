@@ -100,6 +100,7 @@ const resetSettings = () => {
       deepseek: 'sk-ds',
       minimax: 'sk-mm',
       kimi: 'sk-km',
+      qwen: 'sk-qw',
     },
     effort: 'high',
     thinking: false,
@@ -476,5 +477,126 @@ describe('property: Split-Pane Arena concurrency, out-of-order completion, abort
         replies[winnerIdx].id
       )
     }
+  })
+})
+
+describe('Swarm v2: per-provider built-in web search & current date reminder', () => {
+  const openaiStream = (text: string): Response =>
+    sseResponse([
+      `data: ${JSON.stringify({ choices: [{ delta: { content: text }, finish_reason: null }] })}\n\n`,
+      `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`,
+      'data: [DONE]\n\n',
+    ])
+
+  it('forwards each provider web search parameter and latestReminder when search is enabled, and omits them when disabled', async () => {
+    resetSettings()
+    useSettings.setState({ search: true })
+
+    const captured: Array<{ url: string; body: Record<string, unknown> }> = []
+    currentHandler = async (url, body) => {
+      captured.push({ url, body })
+      if (url.includes('dashscope.aliyuncs.com')) {
+        return openaiStream('qwen searched answer')
+      }
+      if (body.stream === true) {
+        return anthropicStream(String(body.model ?? ''), 'anthropic searched answer')
+      }
+      return jsonResponse({ content: [{ type: 'text', text: '汇总结果' }] })
+    }
+
+    const u1: UserMessage = {
+      id: 'u-search',
+      role: 'user',
+      content: '2026 年最新机器人开源框架有哪些？',
+      files: [],
+      createdAt: 1,
+    }
+    const a1: AssistantMessage = {
+      id: 'a-search',
+      role: 'assistant',
+      createdAt: 2,
+      providerId: 'deepseek',
+      model: 'deepseek-v4-pro',
+      thinking: false,
+      search: true,
+      prefix: true,
+      status: 'pending',
+      blocks: [],
+    }
+    const session = appendBranch(
+      { id: 's-swarm-search', title: 'Swarm Search', createdAt: 1, updatedAt: 2, rootMessageId: null, messages: [] },
+      null,
+      [u1, a1]
+    )
+    seedSession(session)
+
+    await runSwarm('s-swarm-search', u1, a1, {
+      managerProvider: 'deepseek',
+      managerModel: 'deepseek-v4-pro',
+      members: [
+        { providerId: 'deepseek', model: 'deepseek-flash' },
+        { providerId: 'minimax', model: 'MiniMax-M4' },
+        { providerId: 'qwen', model: 'qwen4-max' },
+        { providerId: 'deepseek', model: 'deepseek-v4-pro' },
+      ],
+    })
+
+    const dsFlash = captured.find((c) => c.body.model === 'deepseek-flash' && c.body.stream === true)
+    const mm = captured.find((c) => c.body.model === 'MiniMax-M4' && c.body.stream === true)
+    const qw = captured.find((c) => c.body.model === 'qwen4-max' && c.body.stream === true)
+    const dsPro = captured.find((c) => c.body.model === 'deepseek-v4-pro' && c.body.stream === true)
+
+    assert.ok(dsFlash, 'deepseek-flash request captured')
+    assert.ok(
+      Array.isArray(dsFlash.body.tools) &&
+        dsFlash.body.tools.some((t) => (t as { type?: string }).type === 'deepseek_web_search'),
+      'DeepSeek Flash must enable deepseek_web_search'
+    )
+    assert.ok(
+      Array.isArray(dsFlash.body.messages) &&
+        dsFlash.body.messages.some((m) => (m as { role?: string }).role === 'latest_reminder'),
+      'DeepSeek Flash must receive latest_reminder with current date'
+    )
+
+    assert.ok(mm, 'MiniMax-M4 request captured')
+    assert.ok(
+      Array.isArray(mm.body.tools) &&
+        mm.body.tools.some((t) => (t as { type?: string }).type === 'web_search_20250305'),
+      'MiniMax M4 must enable web_search_20250305'
+    )
+    assert.ok(
+      typeof mm.body.system === 'string' && mm.body.system.length > 0,
+      'MiniMax M4 must receive folded latest_reminder date context in system'
+    )
+
+    assert.ok(qw, 'qwen4-max request captured')
+    assert.equal(qw.body.enable_search, true, 'Qwen must enable enable_search: true')
+
+    assert.ok(dsPro, 'deepseek-v4-pro request captured')
+    assert.equal(dsPro.body.tools, undefined, 'deepseek-v4-pro (serverTools:false) must not send tools')
+
+    // 关闭联网搜索时，各成员不应下发搜索工具/开关
+    captured.length = 0
+    await runSwarm('s-swarm-search', u1, a1, {
+      managerProvider: 'deepseek',
+      managerModel: 'deepseek-v4-pro',
+      search: false,
+      members: [
+        { providerId: 'deepseek', model: 'deepseek-flash' },
+        { providerId: 'minimax', model: 'MiniMax-M4' },
+        { providerId: 'qwen', model: 'qwen4-max' },
+      ],
+    })
+    const dsFlashOff = captured.find((c) => c.body.model === 'deepseek-flash' && c.body.stream === true)
+    const mmOff = captured.find((c) => c.body.model === 'MiniMax-M4' && c.body.stream === true)
+    const qwOff = captured.find((c) => c.body.model === 'qwen4-max' && c.body.stream === true)
+
+    assert.equal(
+      Array.isArray(dsFlashOff?.body.tools) &&
+        dsFlashOff.body.tools.some((t) => (t as { type?: string }).type === 'deepseek_web_search'),
+      false
+    )
+    assert.equal(mmOff?.body.tools, undefined)
+    assert.equal(qwOff?.body.enable_search, undefined)
   })
 })
