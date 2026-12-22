@@ -175,6 +175,7 @@ const ERROR_TEXT_PATTERNS: ReadonlyArray<readonly [TranslationMessage['key'], Re
     /model[^.]{0,40}\b(not\s+exist|not\s+found)\b|model_not_found|no\s+such\s+model|does\s+not\s+exist/i,
   ],
   ['replyContextTooLong', /context\s+length|maximum\s+context|too\s+many\s+tokens|token\s+limit/i],
+  ['replyRichLayoutContainsImages', /rich_layout_recognition[\s\S]{0,80}contains\s+images/i],
   ['replyTimeout', /timed?\s*out|timeout/i],
 ]
 

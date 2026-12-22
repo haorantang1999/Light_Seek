@@ -11,6 +11,7 @@ import {
   uploadAttachment,
   useUploads,
 } from '../../attachments.js'
+import { isOfficeTextExt } from '../../officeText.js'
 import { modelSupportsVision, useSettings } from '../../settings.js'
 import { getAncestorPath } from '../branches.js'
 import * as db from '../db.js'
@@ -38,12 +39,12 @@ import {
 /** 内联附件缓存：同一附件在一次请求里只读一次 */
 export type InlineCache = Map<string, InlineData | null>
 
-/** 内联读取器：优先 IndexedDB；本轮刚加入的附件可能还没落盘，回退到待保存的原件 */
+/** 内联读取器：优先读取本轮内存待保存原件，缺失时再回退读取 IndexedDB */
 export const inlineLoader =
   (sessionId: string) =>
   async (id: string): Promise<Blob | undefined> =>
-    (await db.loadFile(id)) ??
-    runtimeState.pendingFiles.get(sessionId)?.find((file) => file.id === id)?.blob
+    runtimeState.pendingFiles.get(sessionId)?.find((file) => file.id === id)?.blob ??
+    (await db.loadFile(id).catch(() => undefined))
 
 /** OpenAI 兼容通道（如 Qwen）或不支持原生 PDF 的模型，需客户端提取正文后作为文本块发送 */
 export const shouldExtractPdfText = (providerId?: string, model?: string): boolean => {
@@ -206,6 +207,12 @@ export const prepareFiles = async (
   if (request.question.files.some((file) => !fileAllowedForModel(providerId, model, file.name))) {
     throw new ApiError('http', { key: 'uploadModelNoVision' })
   }
+  // 纯文本模型（如 deepseek-v4-pro）不支持服务端 rich_layout_recognition 解析出的内嵌图片；
+  // 对 .docx / .pptx / .xlsx 在客户端提取纯文本并仅在本次出站请求以内联文本发送，不改动已落盘的 serverId。
+  const inlineOfficeForTextModel = !modelSupportsVision(model, providerId)
+  const shouldInlineOffice = (file: FileAttachment) =>
+    inlineOfficeForTextModel && isOfficeTextExt(file.name)
+
   const apiKey = useSettings.getState().apiKeys[providerId] ?? ''
   const serverIds = new Map<string, string>()
   const aborted = new Promise<never>((_, reject) => {
@@ -214,19 +221,21 @@ export const prepareFiles = async (
   const files = [
     ...request.question.files,
     ...getContextRounds(request.history).flatMap(([user]) => user.files),
-  ]
+  ].filter((file) => !shouldInlineOffice(file))
   const checked = await Promise.race([checkImageFileIds(files, signal), aborted])
   if (checked.size > 0) {
     saveServerIds(sessionId, checked)
     request = refreshRequest(sessionId, request)
   }
   const uploads = Promise.allSettled(
-    request.question.files.map(async (file) => {
-      const serverId = await ensureServerId(sessionId, providerId, apiKey, file)
-      if (serverId && serverId !== file.serverId) {
-        serverIds.set(file.id, serverId)
-      }
-    })
+    request.question.files
+      .filter((file) => !shouldInlineOffice(file))
+      .map(async (file) => {
+        const serverId = await ensureServerId(sessionId, providerId, apiKey, file)
+        if (serverId && serverId !== file.serverId) {
+          serverIds.set(file.id, serverId)
+        }
+      })
   ).then((settled) => {
     if (epoch === runtimeState.historyEpoch) {
       saveServerIds(sessionId, serverIds)
@@ -242,7 +251,12 @@ export const prepareFiles = async (
   const pending = new Map<string, FileAttachment>()
   for (const [user] of getContextRounds(request.history).reverse()) {
     for (const file of user.files) {
-      if (!file.serverId && !serverIds.has(file.id) && !pending.has(file.id)) {
+      if (
+        !shouldInlineOffice(file) &&
+        !file.serverId &&
+        !serverIds.has(file.id) &&
+        !pending.has(file.id)
+      ) {
         pending.set(file.id, file)
       }
     }
@@ -266,9 +280,51 @@ export const prepareFiles = async (
   const session = getSession(sessionId)
   const resolve = <T extends Message>(message: T): T =>
     (session?.messages.find((m) => m.id === message.id) as T | undefined) ?? message
+  const resolvedHistory = request.history.map(resolve)
+  const resolvedQuestion = resolve(request.question)
+
+  if (!inlineOfficeForTextModel) {
+    return {
+      history: resolvedHistory,
+      question: resolvedQuestion,
+      prefix: request.prefix,
+    }
+  }
+
+  const load = inlineLoader(sessionId)
+  const officeCache: InlineCache = new Map()
+  const replaceOfficeFiles = async (message: UserMessage): Promise<UserMessage> => {
+    if (!message.files.some(shouldInlineOffice)) {
+      return message
+    }
+    const nextFiles: FileAttachment[] = []
+    for (const file of message.files) {
+      if (!shouldInlineOffice(file)) {
+        nextFiles.push(file)
+        continue
+      }
+      if (!officeCache.has(file.id)) {
+        const blob = await load(file.id)
+        officeCache.set(file.id, blob ? await readInlineData(blob, file.name, signal) : null)
+      }
+      const extracted = officeCache.get(file.id)
+      if (extracted) {
+        nextFiles.push({ ...file, serverId: null, inline: extracted })
+      } else {
+        // 若本地无原件（如纯元数据导入的历史记录），保留原样交由服务端判定
+        nextFiles.push(file)
+      }
+    }
+    return { ...message, files: nextFiles }
+  }
+
+  const nextHistory: Message[] = []
+  for (const message of resolvedHistory) {
+    nextHistory.push(message.role === 'user' ? await replaceOfficeFiles(message) : message)
+  }
   return {
-    history: request.history.map(resolve),
-    question: resolve(request.question),
+    history: nextHistory,
+    question: await replaceOfficeFiles(resolvedQuestion),
     prefix: request.prefix,
   }
 }

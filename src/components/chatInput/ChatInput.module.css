@@ -266,8 +266,35 @@
   flex-wrap: nowrap;
 }
 
+.collapsedToggles {
+  gap: 6px;
+}
+
 .collapsedToggles .toggleLabel {
   display: none;
+}
+
+/* 图标折叠态：把各功能开关收敛为 34×34 圆形按钮，避免多按钮在常规窗宽下换行 */
+.collapsedToggles .toggle {
+  width: 34px;
+  padding: 0;
+}
+
+.collapsedToggles .compactSelect {
+  max-width: 136px;
+  padding: 0 26px 0 10px;
+
+  > span:last-child {
+    right: 8px;
+  }
+}
+
+.collapsedToggles .compactEffort {
+  padding: 0 24px 0 10px;
+
+  > span:last-child {
+    right: 7px;
+  }
 }
 
 .toggle {
@@ -358,21 +385,25 @@
   animation: spin 0.8s linear infinite;
 }
 
-/* 模型与厂商下拉：宽度随内容收缩，避免挤压右侧按钮 */
+/* 模型与厂商下拉：宽度随内容收缩，与右侧 34px 按钮齐平，避免挤压换行 */
 .compactSelect {
   min-width: 0;
-  max-width: 168px;
-  padding: 0 34px 0 12px;
+  max-width: 152px;
+  height: 34px;
+  padding: 0 28px 0 11px;
+  font-size: 13px;
 
   > span:last-child {
-    right: 10px;
+    right: 9px;
   }
 }
 
 /* 思考强度只有两三个字，进一步收紧 */
 .compactEffort {
   min-width: 0;
-  padding: 0 32px 0 10px;
+  height: 34px;
+  padding: 0 26px 0 10px;
+  font-size: 13px;
 
   > span:last-child {
     right: 8px;

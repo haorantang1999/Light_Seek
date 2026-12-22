@@ -76,6 +76,8 @@ export const zh = {
   replyModelNotFound: '该模型不存在或已下线，请重新选择模型',
   replyContextTooLong: '本轮对话超出了模型上下文长度，请新建对话或精简提问后重试',
   replyTimeout: '请求超时，请检查网络后重试',
+  replyRichLayoutContainsImages:
+    '该文档经版面解析后包含图片，当前纯文本模型不支持查看图片；请切换支持视觉的模型（如 DeepSeek Flash）或转为 .docx / 纯文本后重试',
   replyGoMissingSession: 'OpenCode Go 请求缺少会话标识，请新建对话或重试',
   replyGoEntitlementError:
     '当前模型不在你的 OpenCode Go 订阅权限内（或不支持免费模型），请切换已包含的模型后重试',
@@ -177,12 +179,15 @@ export const zh = {
   apiKeyForProvider: '{provider} API Key',
   apiKeyPrivacyHint: 'API Key 仅保存在本机，不会上传到任何服务器。',
   uploadUnsupportedByProvider: '当前模型提供方不支持附件上传',
-  uploadInlineUnsupportedType: '当前模型提供方仅支持内联图片、PDF 与文本文件',
+  uploadInlineUnsupportedType: '当前模型提供方仅支持内联图片、PDF、Office（docx/pptx/xlsx）与文本文件',
   uploadInlineTooLarge: '附件 {name} 超过内联上限（{limit}MB），请压缩后重试',
   uploadModelNoVision: '当前模型不支持图片或 PDF，请切换模型或移除附件',
   uploadPdfNoExtractableText:
     'PDF「{name}」未提取到可选中文本（可能是纯扫描件），当前通道暂不支持直接读取',
   uploadPdfExtractFailed: 'PDF「{name}」文本提取失败（文件可能已损坏或加密）',
+  uploadOfficeNoExtractableText:
+    '文档「{name}」未提取到可读文本（可能仅包含扫描图片），请切换支持视觉的模型或补充文本',
+  uploadOfficeExtractFailed: '文档「{name}」正文提取失败（文件可能已损坏或受密码保护）',
   apiKeyEdit: '修改 API Key',
   apiKeyPlaceholder: '请输入 API Key',
   apiKeyVerifying: '正在验证...',

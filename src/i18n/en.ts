@@ -83,6 +83,8 @@ export const en = {
   replyContextTooLong:
     'This conversation exceeds the model context window. Start a new chat or shorten the prompt and retry.',
   replyTimeout: 'Request timed out. Check your network and retry.',
+  replyRichLayoutContainsImages:
+    'This document contains embedded images after layout parsing, which is not supported by text-only models. Switch to a vision-capable model (such as DeepSeek Flash) or convert it to .docx / plain text.',
   replyGoMissingSession:
     'OpenCode Go request is missing a session ID. Start a new chat or retry.',
   replyGoEntitlementError:
@@ -188,13 +190,18 @@ export const en = {
   apiKeyForProvider: '{provider} API Key',
   apiKeyPrivacyHint: 'Your API key is stored on this device only and is never uploaded to any server.',
   uploadUnsupportedByProvider: 'Attachments are not supported by the current provider',
-  uploadInlineUnsupportedType: 'This provider only supports inline images, PDFs and text files',
+  uploadInlineUnsupportedType:
+    'This provider only supports inline images, PDFs, Office files (docx/pptx/xlsx), and text files',
   uploadInlineTooLarge: 'Attachment {name} exceeds the inline limit ({limit} MB). Compress it and try again.',
   uploadModelNoVision: 'The current model does not support images or PDFs. Switch model or remove the attachment.',
   uploadPdfNoExtractableText:
     'No selectable text could be extracted from PDF "{name}" (it may be a scanned document), and this channel cannot read raw PDFs directly.',
   uploadPdfExtractFailed:
     'Failed to extract text from PDF "{name}" (the file may be corrupted or encrypted).',
+  uploadOfficeNoExtractableText:
+    'No readable text could be extracted from "{name}" (it may only contain scanned images).',
+  uploadOfficeExtractFailed:
+    'Failed to extract text from "{name}" (the file may be corrupted or password-protected).',
   apiKeyEdit: 'Edit API Key',
   apiKeyPlaceholder: 'Enter API Key',
   apiKeyVerifying: 'Verifying...',

@@ -7,6 +7,7 @@ import { classifyApiError, getUploadErrorInfo, isRetryableApiError } from './api
 import type { FilePurpose, InlineData } from './api/types.js'
 import { loadFile } from './chat/db.js'
 import type { FileAttachment } from './chat/types.js'
+import { extractOfficeText, isOfficeTextExt } from './officeText.js'
 import { extractPdfText } from './pdfText.js'
 import { ACCEPT_FILE_EXTS, INLINE_IMAGE_TYPES, INLINE_TEXT_EXTS } from './uploadExts.js'
 
@@ -47,12 +48,12 @@ const getMaxSizeMB = (file: File) =>
     ? MAX_USER_DATA_SIZE_MB
     : MAX_SIZE_MB
 
-/** 内联体积上限（MB）：图片、PDF、文本分别限制，超出的只能走 Files API */
-export const INLINE_MAX_MB = { image: 5, document: 10, text: 1 } as const
+/** 内联体积上限（MB）：图片、PDF、Office 文档与文本分别限制，超出的只能走 Files API */
+export const INLINE_MAX_MB = { image: 5, document: 10, office: 32, text: 1 } as const
 
 type InlineKind = keyof typeof INLINE_MAX_MB
 
-/** 内联类型：图片与 PDF 走 base64 内容块，文本抽取正文；其余类型（Office、epub 等）不支持内联 */
+/** 内联类型：图片与 PDF 走 base64 内容块，Office 文档（docx/pptx/xlsx）与文本抽取正文 */
 const inlineKind = (name: string): InlineKind | null => {
   const ext = getFileExt(name)
   if (Object.hasOwn(INLINE_IMAGE_TYPES, ext)) {
@@ -60,6 +61,9 @@ const inlineKind = (name: string): InlineKind | null => {
   }
   if (ext === 'pdf') {
     return 'document'
+  }
+  if (isOfficeTextExt(name)) {
+    return 'office'
   }
   return INLINE_TEXT_EXTS.has(ext) ? 'text' : null
 }
@@ -112,6 +116,21 @@ export const readInlineData = async (
   throwIfAborted(signal)
   if (kind === 'text') {
     return { kind, text: await blob.text() }
+  }
+  if (kind === 'office') {
+    let extracted: Awaited<ReturnType<typeof extractOfficeText>>
+    try {
+      extracted = await extractOfficeText(blob, name, signal)
+    } catch (error) {
+      if (signal?.aborted) {
+        throw error
+      }
+      throw new ApiError('http', { key: 'uploadOfficeExtractFailed', params: { name } })
+    }
+    if (!extracted.text.trim()) {
+      throw new ApiError('http', { key: 'uploadOfficeNoExtractableText', params: { name } })
+    }
+    return { kind: 'text', text: extracted.text }
   }
   if (kind === 'image') {
     const file = blob instanceof File ? blob : new File([blob], name, { type: blob.type })
