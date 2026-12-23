@@ -121,12 +121,12 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const thinkingMode = modelThinkingMode(providerId, activeModel, fetchedMeta)
   const searchAvailable = modelSupportsSearch(providerId, activeModel)
 
-  // 无预置模型的动态厂商（如 OpenCode Go）在尚无缓存模型时自动拉取一次
+  // 无预置模型的动态厂商（如 OpenCode Go）每个会话自动静默刷新一次目录
   useEffect(() => {
-    if (provider.models.length === 0 && activeModelOptions.length === 0) {
+    if (provider.models.length === 0) {
       void syncDynamicModels(providerId)
     }
-  }, [providerId, provider.models.length, activeModelOptions.length])
+  }, [providerId, provider.models.length])
   /** 厂商没有 Files API 时附件走内联（图片 / PDF base64、文本抽正文），加入草稿时不预上传 */
   const inline = !provider.files
   // 发送按钮的可用态：必须在 inline 声明之后订阅，选择器会在渲染时同步执行

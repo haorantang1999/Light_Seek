@@ -108,10 +108,12 @@ export const fetchModels = async (
 }
 
 const inFlightModelSync = new Map<string, Promise<void>>()
+const syncedDynamicThisSession = new Set<string>()
 
 /**
- * 为无预置模型的动态厂商（如 OpenCode Go）按需拉取一次官方模型列表并写入配置。
- * 同厂商并发调用自动去重；失败静默降级，不影响已保存的 API Key 与主流程。
+ * 为无预置模型的动态厂商（如 OpenCode Go）按需拉取官方模型列表并写入配置。
+ * 每个应用会话自动静默刷新一次（即使已有旧缓存，也能及时拿到新上架模型）；
+ * 同厂商并发调用自动去重；失败静默降级，保留旧缓存且不影响主流程。
  */
 export const syncDynamicModels = (
   providerId?: string,
@@ -124,7 +126,7 @@ export const syncDynamicModels = (
   if (provider.models.length > 0 || !provider.modelsUrl) {
     return Promise.resolve()
   }
-  if (!force && (state.fetchedModels[pid]?.length ?? 0) > 0) {
+  if (!force && syncedDynamicThisSession.has(pid)) {
     return Promise.resolve()
   }
   const key = apiKeyOverride ?? state.apiKeys[pid] ?? ''
@@ -139,10 +141,11 @@ export const syncDynamicModels = (
     .then((models) => {
       if (models.length > 0) {
         setFetchedModels(pid, models)
+        syncedDynamicThisSession.add(pid)
       }
     })
     .catch(() => {
-      // 离线或临时波动时不打断用户，用户仍可手动点「一键获取模型」
+      // 离线或临时波动时不打断用户，保留已有缓存；用户仍可手动点「一键获取模型」
     })
     .finally(() => {
       inFlightModelSync.delete(pid)
