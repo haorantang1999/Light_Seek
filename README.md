@@ -1,103 +1,196 @@
-# Light_Seek
+<div align="center">
 
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white)](https://github.com/haorantang1999/Light_Seek/releases)
-[![Tauri](https://img.shields.io/badge/Tauri-2.x-24C8DB?logo=tauri&logoColor=white)](https://tauri.app/)
-[![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=111)](https://react.dev/)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![AI Chat](https://img.shields.io/badge/AI%20Chat-Multi--Provider-5B5BD6)](https://github.com/haorantang1999/Light_Seek)
-[![Swarm Mode](https://img.shields.io/badge/Swarm-Mixture--of--Agents-FF7A45)](https://github.com/haorantang1999/Light_Seek)
+<a href="https://github.com/haorantang1999/Light_Seek/releases/latest">
+  <img src="docs/banner.svg" alt="Light_Seek — Lightweight Open-Source Windows Desktop AI Chat Client for DeepSeek, Qwen, MiniMax, Kimi, GLM, and OpenCode Go" width="100%" />
+</a>
 
-English | [简体中文](README.zh-CN.md)
+<h1>Light_Seek</h1>
 
-**Open it. Chat. Pick any model.** Light_Seek is a lightweight Windows desktop AI chat app that brings DeepSeek, MiniMax, Kimi, Qwen, GLM, and OpenCode Go (Beta) into one window. No backend to deploy, no browser tabs to juggle — just deep, fast, local-first conversation.
+<p><strong>Open-source, lightweight (~6 MB), local-first Windows desktop AI chat client built with Tauri 2 &amp; Rust.</strong><br/>
+Chat with <strong>DeepSeek</strong>, <strong>Qwen</strong>, <strong>MiniMax</strong>, <strong>Kimi</strong>, <strong>GLM</strong>, and <strong>OpenCode Go (Beta)</strong> in one fast native window — with <strong>Swarm Mode v2 (Mixture-of-Agents)</strong>, <strong>Blind Test Arena</strong>, <strong>Margin Threads</strong>, <strong>Office/PDF attachments</strong>, and <strong>Windows Credential Manager</strong> encryption.</p>
 
-> A derivative of [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo) (MIT License), kept the mature chat UI and streaming pipeline, and added a Tauri desktop shell, a multi-provider adapter layer, swarm mode, and full-provider attachments.
+<p>
+  <a href="https://github.com/haorantang1999/Light_Seek/releases/latest"><img src="https://img.shields.io/github/v/release/haorantang1999/Light_Seek?style=flat-square&color=22d3ee&label=Release" alt="Latest Release" /></a>
+  <a href="https://github.com/haorantang1999/Light_Seek/releases"><img src="https://img.shields.io/github/downloads/haorantang1999/Light_Seek/total?style=flat-square&color=10b981&label=Downloads" alt="Total Downloads" /></a>
+  <a href="https://github.com/haorantang1999/Light_Seek/stargazers"><img src="https://img.shields.io/github/stars/haorantang1999/Light_Seek?style=flat-square&color=f59e0b" alt="GitHub Stars" /></a>
+  <a href="https://github.com/haorantang1999/Light_Seek/releases/latest"><img src="https://img.shields.io/badge/Installer-~6%20MB-0ea5e9?style=flat-square" alt="Windows Installer ~6 MB" /></a>
+  <a href="https://github.com/haorantang1999/Light_Seek/releases"><img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11" /></a>
+  <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-2.x-24C8DB?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License" /></a>
+</p>
 
-## Screenshots
+<p>
+  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-![Light_Seek main window: multi-model chat, Markdown tables, and in-chat provider switching](docs/screenshots/chat.png)
+<p>
+  <a href="#screenshots--ui-showcase">Screenshots</a> ·
+  <a href="#why-light_seek">Why Light_Seek</a> ·
+  <a href="#supported-ai-providers--protocols">Providers</a> ·
+  <a href="#feature-matrix">Features</a> ·
+  <a href="#quick-start--download">Download</a> ·
+  <a href="#security--privacy">Security</a> ·
+  <a href="#faq">FAQ</a>
+</p>
 
-*Conversation comes first: providers, models, thinking, effort, and smart search are all one click away inside the composer.*
+</div>
 
-### Swarm Mode
+---
 
-One prompt goes to several models (across providers) simultaneously. Each answer streams into its own live card, and a manager model synthesizes them into a final answer that preserves agreements and disagreements.
+**No backend to deploy. No Docker. No browser tabs to juggle.** Bring your own API keys (BYOK), open Light_Seek, switch models mid-conversation, compare answers side by side, or run a multi-model swarm with built-in web search and anonymous cross-critique.
 
-| Configure the swarm | Members answer, manager synthesizes |
+> Derived from [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo) (MIT License). Retains the clean streaming chat UI and adds a hardened Tauri 2 desktop shell, multi-provider & multi-protocol adapters, Swarm Mode v2, Split-Pane Arena, Margin Threads, client-side Office/PDF parsing, and encrypted local API key storage.
+
+## Screenshots & UI Showcase
+
+### Multi-Provider AI Chat with Tables, Code & In-Composer Switching
+
+![Light_Seek v0.2.0 main desktop AI chat interface showing DeepSeek, Qwen, MiniMax, Kimi, GLM, and OpenCode Go comparison table with syntax-highlighted TypeScript code block and line numbers](docs/screenshots/chat-en.png)
+
+*Switch providers, models, thinking effort, web search, Swarm Mode, Blind Test Arena, and `/slash` Chat Lenses directly from the composer — zero page reloads.*
+
+### Swarm Mode v2 — Mixture-of-Agents with Cross-Critique & Per-Provider Search
+
+Send one prompt to **2–6 models across different providers** in parallel. Each member can use its own provider's **built-in web search** (`deepseek_web_search`, `web_search_20250305`, Qwen `enable_search`) with current date context. Optionally run **Round 2 anonymous cross-critique** (`Plan A / B / C`) before a manager model synthesizes agreements and disagreements — and promote any member's response into its own sibling branch with one click.
+
+![Light_Seek Swarm Mode v2 expanded snapshot showing three cross-provider model responses, anonymous cross-critique, promote-to-branch buttons, and synthesized consensus](docs/screenshots/swarm-v2.png)
+
+| Configure your multi-model swarm | Live streaming member cards |
+| :---: | :---: |
+| ![Swarm roster modal to pick 2 to 6 cross-provider models and a manager model](docs/screenshots/swarm-roster.png) | ![Swarm live streaming cards displaying parallel answers from DeepSeek, Qwen, and MiniMax](docs/screenshots/swarm-cards.png) |
+
+### Deep Reading, Branch Diff, Full-Branch Search & Sandbox Preview
+
+| Side-by-Side Branch Diff (`deepseek-flash` vs `qwen4-max`) | `Ctrl+K` Full-Branch Local Search |
+| :---: | :---: |
+| ![Side-by-side LCS line and word diff modal comparing two AI model responses](docs/screenshots/branch-diff.png) | ![Ctrl+K command palette searching across all sessions and hidden conversation branches with provider filters](docs/screenshots/search-palette.png) |
+| **KaTeX Math & Inline SVG / Read-Only Sandbox** | **Native Dark Mode** |
+| ![KaTeX math equation and inline SVG diagram preview with SVG and PNG export in Light_Seek](docs/screenshots/katex-sandbox.png) | ![Light_Seek dark theme desktop chat interface with Markdown tables and highlighted code](docs/screenshots/chat-dark.png) |
+
+## Why Light_Seek
+
+Most modern AI apps are turning into heavy, ~150–250 MB Electron agent workbenches packed with task boards, plugin stores, and background daemons. **Light_Seek goes deep on chat itself** — fast, quiet, secure, and effortless to use every single day.
+
+| Aspect | Light_Seek (Tauri 2) | Browser Web Tabs | Heavy Electron / Agent Suites |
+| --- | --- | --- | --- |
+| **Windows Installer Size** | **~6 MB** (uses native WebView2) | N/A | 100–250 MB+ |
+| **Multi-Model Switching** | 6 providers & 4 protocols in-composer | Separate tab per site | Often buried in settings |
+| **Multi-Model Synthesis** | **Swarm Mode v2** + **Blind Test Arena** | Manual copy-paste | Rarely included or agent-heavy |
+| **API Key Storage** | **Windows Credential Manager (`keyring`)** | Cloud account / cookies | Frequently plaintext JSON / DB |
+| **Office & PDF Attachments** | Native Files API + zero-dep `.docx`/`.pptx`/`.xlsx` & PDF text extraction | Varies wildly per provider | Often requires local RAG / Python |
+| **Conversation Tree & Diff** | Full branches, **Branch Diff**, **Margin Threads**, `Ctrl+K` hidden-branch search | Usually linear only | Partial |
+| **Backend / Cloud Required** | **None (100% local-first, BYOK)** | Cloud-hosted | Often optional server / telemetry |
+
+## Supported AI Providers & Protocols
+
+Configure all keys in **Settings → General**. Every capability is driven by a single source of truth ([`src/config/providers.ts`](src/config/providers.ts)):
+
+| Provider | Preset / Dynamic Models | Protocol / Channel | Built-in Web Search | Attachments & Special Capabilities |
+| --- | --- | --- | --- | --- |
+| **DeepSeek** | `deepseek-flash`, `deepseek-v4-pro` | Anthropic-compatible (Rust HTTP) | `deepseek_web_search` (Flash) | Files API, URL reading, ASR/TTS voice, DeepSeek thinking toggle |
+| **Qwen** (Alibaba DashScope) | `qwen4-max`, `qwen3.8-max`, `qwen3.8-flash` | OpenAI-compatible (browser or optional Rust HTTP) | `enable_search: true` | Vision, `thinking_budget` control, client-side PDF/Office extraction |
+| **MiniMax** | `MiniMax-M4`, `MiniMax-M3.1-Flash`, `MiniMax-M3` | Anthropic-compatible (Rust HTTP) | `web_search_20250305` | Vision, forced thinking (`M4`/`M3.1`), toggle thinking (`M3`) |
+| **Kimi** (Moonshot AI) | `kimi-k3.1-pro`, `kimi-k3.1-pro-highspeed`, `kimi-k3` | Anthropic-compatible (Rust HTTP) | — | Vision, long-context reasoning (always-on thinking) |
+| **GLM** (Zhipu AI) | `glm-5.4`, `glm-5.3`, `glm-5.2` | Anthropic-compatible (Rust HTTP) | — | Native PDF (`glm-5.4`), `reasoning_effort`, forced/toggle thinking |
+| **OpenCode Go (Beta)** | **32 dynamic chat models** (auto-synced from `/v1/models`) | 4 protocols via Rust HTTP: Anthropic Messages, OpenAI Chat, **OpenAI Responses**, **Google Gemini** | — | Experimental BYOK, adaptive/budget thinking, `/v1/usage` key verification |
+
+> **Full-provider Office & document support**: Drop `.docx`, `.pptx`, `.xlsx`, `.pdf`, images (up to 5 MB), or text files (up to 1 MB) onto the composer. DeepSeek uses its Files API (and automatically falls back to client-side OOXML extraction for text-only `deepseek-v4-pro` when rich-layout files contain images). Every other provider receives inline base64 images/PDFs or client-side extracted text via zero-dependency `fflate` / `pdfjs-dist`.
+
+## Feature Matrix
+
+| Category | Capabilities |
 | --- | --- |
-| ![Swarm roster dialog](docs/screenshots/swarm-roster.png) | ![Swarm member cards](docs/screenshots/swarm-cards.png) |
+| **Swarm Mode v2 (MoA)** | Dispatch one prompt to 2–6 cross-provider models in parallel; per-member built-in web search + current date context; optional Round 2 anonymous cross-critique (`Plan A/B/C`); persisted `swarmSnapshot`; one-click **Promote to Branch** |
+| **Split-Pane Blind Arena** | Send one prompt with full multi-turn history to 2–3 models side by side; optional blind masking (`Candidate A/B/C`); pick-winner branch locking while preserving losing answers as sibling branches |
+| **Deep Reading & Follow-Up** | Highlight-to-ask isolated **Margin Threads** (zero main-thread pollution, one-click **Merge to Main**), **Multi-Snippet Quote Tray** (up to 8 snippets across replies), **Branch Diff** modal (LCS line + word diff), floating **TOC / Minimap** |
+| **Native Desktop Productivity** | Global hotkey **Quick-Ask** floating window (`Alt+Space`) with handoff to main chat, **`Ctrl+K` full-branch local search** (auto-activates hidden branches), `/slash` **Chat Lenses** (`/concise`, `/devil`, `/review`, `/bilingual` + custom) |
+| **Rich Markdown & Sandbox** | Syntax highlighting, **KaTeX math**, **Mermaid diagrams**, inline SVG preview + SVG/PNG export, zero-`allow-same-origin` `<iframe>` **HTML/SVG read-only sandbox**, GFM table **TSV / UTF-8 BOM CSV / Markdown** copy, code line-number quoting & clean `diff` copy |
+| **Attachments & URL Reading** | Images (5 MB), PDFs (10 MB, `pdfjs-dist` extraction fallback), Office `.docx`/`.pptx`/`.xlsx` (32 MB, zero-dep OOXML), text (1 MB); Rust-hardened public URL prefetch with SSRF & DNS re-validation |
+| **Backups & Customization** | ZIP **v4** import/export (backwards compatible with v1–v3 & DeepSeek exports), Markdown download with optional `<details>` for swarm/margin threads, English & Simplified Chinese, Light/Dark themes, **7 accent colors** |
 
-![Swarm summary result](docs/screenshots/swarm-summary.png)
+## Quick Start & Download
 
-*Not a naive concatenation: the manager compares the answers critically, keeps dissenting views, and gives an actionable conclusion.*
+1. Download the latest Windows release from **[Releases](https://github.com/haorantang1999/Light_Seek/releases/latest)**:
+   - Installer (recommended): `Light_Seek_0.2.0_x64-setup.exe` (~6 MB)
+   - MSI package: `Light_Seek_0.2.0_x64_en-US.msi` (~7.4 MB)
+   - Portable executable: `Light_Seek.exe` (~16.7 MB, no installation needed)
+2. Open **Settings → General** and enter your API key(s) for any provider you use. Keys are stored encrypted in the **Windows Credential Manager**.
+3. Pick a provider and model right inside the composer and start chatting.
+4. Try **Swarm Mode**: toggle the Swarm icon (or prefix `/swarm`), pick 2–6 models + a manager model, toggle web search or cross-critique if desired, and hit **Start**.
+5. Try **Quick-Ask**: press `Alt+Space` anywhere on Windows to summon the floating mini chat window (customizable in Settings).
 
-## Why Light_Seek: go deep on chat, not wide into agents
+> **System requirements**: Windows 10/11 and Microsoft Edge WebView2 Runtime (pre-installed on modern Windows).
 
-AI apps are quickly turning into sprawling workbenches. Tool calls, task planning, multi-agent orchestration, and automation keep piling into the same window; the chat box becomes a launchpad for tasks, and the experience of simply talking gets pushed aside. Yet what people still use every day is a quiet, effortless window that understands chatting itself.
+## Security & Privacy
 
-Light_Seek takes the opposite direction: **it is not an agent platform and does not take over your tasks. It focuses on making the act of chatting excellent.**
+Light_Seek is **100% local-first** with zero telemetry and zero intermediary servers. Your requests go directly from your machine to the official provider endpoint you choose.
 
-- **Conversation is the product**: no elaborate workflows, task boards, or permission systems. Open the window, pick a model, send a message, and spend your time on the conversation.
-- **Multiple models exist to serve conversation**: five providers — DeepSeek / MiniMax / Kimi / Qwen / GLM — with models and thinking effort switchable from the composer. Change who you are talking to mid-topic instead of being locked to one model.
-- **Swarm Mode enhances chat; it is not agent orchestration**: the same message goes to several models for full independent answers, then a manager model synthesizes consensus and disagreement. There are no tool chains or task handoffs between members; every part serves the quality of this one turn of conversation.
-- **The chat details are thorough**: deep thinking, four effort levels, smart search, link reading, source citations, conversation branches, edit-and-resend, continue generation, draft retention, prompt enhancement, voice input and read-aloud.
-- **Attachments for every provider**: drop images, PDFs, and text files into the composer. DeepSeek uses the Files API; other providers receive inline content (base64 for images/PDF, extracted text for text files).
-- **Effortless management and output**: multiple sessions, auto titles, rename and delete; Markdown, syntax highlighting, KaTeX math, and Mermaid diagrams; copy, read aloud, and one-click Markdown download (single reply / current branch / whole conversation).
-- **A local-first, hardened desktop app**: native Tauri 2 window with global hotkey Quick-Ask (`Alt+Space`), full-branch local search (`Ctrl+K`), Windows Credential Manager encryption for API keys, tightened CSP and provider-only HTTP allowlist, and ZIP v4 history import/export (backwards compatible with v1–v3 and DeepSeek exports).
-- **Pleasant to look at**: Simplified Chinese and English, light and dark themes, 7 accent colors, responsive layout for narrow windows and mobile.
+- **Encrypted API Key Storage**: Desktop builds store API keys in the **Windows Credential Manager** via Rust `keyring` (service `com.lightseek.desktop`), with automatic verified migration from legacy `localStorage` plaintext keys and fixed-length masking (`••••••••••••`) in the UI.
+- **Hardened Tauri 2 Shell**: Strict non-null Content Security Policy (CSP), provider-only HTTP allowlist (`capabilities/default.json`) covering only the 6 official API origins, and explicit `dragDropEnabled: false` for native WebView2 drag-and-drop.
+- **SSRF-Safe URL Prefetch**: Public URL reading runs inside Rust (`fetch_public_url`) with static SSRF checks, DNS resolution pinning (`resolve_to_addrs`), per-hop redirect re-validation, and strict 8s / 512 KB limits.
+- **Isolated Preview Sandbox**: HTML/SVG previews run inside `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer">` — **never** `allow-same-origin` — with zero external network access by default.
+- **Local Data & Safe Backups**: Conversations, margin threads, search indexes, and original attachments live in local IndexedDB (`DB_VERSION = 12`). ZIP v4 exports **never** include API keys or account settings.
 
-## Quick start
+## FAQ
 
-1. Download the latest installer (`Light_Seek_0.2.0_x64-setup.exe`) or the portable `Light_Seek.exe` from [Releases](https://github.com/haorantang1999/Light_Seek/releases/latest).
-2. On first launch, open Settings → General and enter the API key for each provider you want to use (stored encrypted in Windows Credential Manager on desktop, never leaving your machine except to the chosen provider).
-3. Choose a provider and model in the composer and start chatting.
-4. Try Swarm Mode: toggle "Swarm mode" in the composer (or prefix with `/swarm`), send a prompt, choose members and a manager model in the lineup dialog, and click Start.
+<details>
+<summary><strong>Is Light_Seek free, and do I need to host a backend or Docker container?</strong></summary>
+<p>Yes, Light_Seek is completely free and open-source (MIT License). There is no backend, database server, or Docker container to deploy — just download the ~6 MB Windows installer, plug in your own API keys (BYOK), and chat directly with official model APIs.</p>
+</details>
 
-> Windows 10/11 and Microsoft Edge WebView2 Runtime are required (usually already installed).
+<details>
+<summary><strong>Can I compare DeepSeek, Qwen, MiniMax, Kimi, and GLM responses side by side?</strong></summary>
+<p>Yes! Light_Seek offers two multi-model modes: <strong>Split-Pane Blind Arena</strong> (compare 2–3 models side by side with full multi-turn history and optional blind labels) and <strong>Swarm Mode v2</strong> (send one prompt to 2–6 models, run optional Round 2 anonymous cross-critique, and synthesize a unified conclusion with consensus and disagreements).</p>
+</details>
 
-## Feature matrix
+<details>
+<summary><strong>Does Swarm Mode support web search for each model?</strong></summary>
+<p>Yes. When web search is enabled in the Swarm roster dialog (synced with the composer toggle), each member automatically enables its own provider's native web search tool (DeepSeek Flash <code>deepseek_web_search</code>, MiniMax <code>web_search_20250305</code>, Qwen <code>enable_search</code>) and receives the current date context. Models without native search skip it gracefully.</p>
+</details>
 
-| Feature | Description |
-| --- | --- |
-| Multi-provider chat | DeepSeek, MiniMax, Kimi, Qwen, GLM, and OpenCode Go (Beta, 4 protocols / 32 chat models) — switch inside the composer |
-| Swarm Mode v2 | One prompt to 2–6 cross-provider models, optional Round 2 anonymous cross-critique (`Plan A/B/C`), persisted snapshots, and one-click promote member to sibling branch |
-| Split-Pane Arena | Send one prompt with full conversation history to 2–3 models side by side, with optional blind mask and pick-winner branch locking |
-| Deep reading & follow-up | Highlight-to-ask isolated Margin Threads (with Merge-to-Main), Multi-Snippet Quote Tray (up to 8 quotes), Branch Diff viewer, and long-reply Floating TOC |
-| Native desktop & search | Global hotkey Quick-Ask window (`Alt+Space`) with handoff to main window, `Ctrl+K` full-branch local search (auto-activates hidden branches), `/slash` Chat Lenses |
-| Read-only micro-renderer | Zero-same-origin `<iframe>` sandbox for HTML/SVG previews, inline SVG toggle & PNG/SVG export, GFM table Copy TSV / UTF-8 BOM CSV / Markdown, code line quoting & clean `diff` copy |
-| Attachments & URL reading | Images (5 MB), PDFs (10 MB, client-side `pdfjs-dist` text extraction when needed), text (1 MB); Rust-hardened public URL prefetch with SSRF & DNS re-validation |
-| Security & backups | Windows Credential Manager (`keyring`) with automatic migration and fixed-length mask, strict Tauri CSP, provider-only HTTP allowlist, ZIP v4 archives (v1–v3 compatible) & Markdown `<details>` export |
+<details>
+<summary><strong>Can I attach Word (.docx), PowerPoint (.pptx), Excel (.xlsx), and PDF files?</strong></summary>
+<p>Yes. Light_Seek includes a zero-dependency client-side OOXML extractor for <code>.docx</code>, <code>.pptx</code>, and <code>.xlsx</code> files plus <code>pdfjs-dist</code> fallback text extraction for PDFs. DeepSeek uses its Files API when supported and automatically falls back to inline extracted text for text-only models like <code>deepseek-v4-pro</code>.</p>
+</details>
 
-## Development and build
+<details>
+<summary><strong>How does Light_Seek protect my API keys on Windows?</strong></summary>
+<p>On the desktop app, API keys are encrypted in the OS-level Windows Credential Manager via Rust <code>keyring</code>. They are never written to logs, never included in ZIP/Markdown exports, and displayed only as fixed-length masks in Settings.</p>
+</details>
 
-Requires Node.js 22.12+, pnpm, Rust 1.92+, and MSVC build tools on Windows.
+<details>
+<summary><strong>How is Light_Seek different from multi-agent frameworks or heavy AI workbenches?</strong></summary>
+<p>Light_Seek intentionally stays focused on <strong>deep, pure chat</strong> — no complex task orchestration, autonomous file-writing loops, or plugin bloat. Every feature (Margin Threads, Quote Tray, Branch Diff, Swarm v2, Blind Arena, Quick-Ask, <code>Ctrl+K</code> Search) exists to make thinking and reading inside conversations faster and clearer.</p>
+</details>
+
+## Development & Build from Source
+
+Requires **Node.js 22.12+**, **pnpm**, **Rust 1.92+**, and **MSVC build tools** on Windows.
 
 ```sh
 pnpm install
-pnpm tauri:dev     # Launch the desktop window (starts the rspack dev server on port 8090)
-pnpm tauri:build   # Build the frontend into dist/, then produce the exe and installers
+pnpm tauri:dev     # Launch desktop app with live reload (rspack dev server on :8090)
+pnpm tauri:build   # Build frontend dist/ and package exe / NSIS / MSI installers
 ```
 
-| Command            | Description                          |
-| ------------------ | ------------------------------------ |
-| `pnpm dev`         | Start the frontend dev server only   |
-| `pnpm build`       | Build the frontend into `dist/`      |
-| `pnpm tauri:dev`   | Launch the desktop window (dev)      |
-| `pnpm tauri:build` | Build the exe and installers         |
-| `pnpm type`        | Run TypeScript type checks           |
-| `pnpm lint`        | Lint with oxlint                     |
-| `pnpm format`      | Format with oxfmt                    |
+| Command | Description |
+| --- | --- |
+| `pnpm dev` | Start frontend dev server only |
+| `pnpm build` | Build production frontend into `dist/` |
+| `pnpm type` | TypeScript type check (`tsc`) |
+| `pnpm lint` | Lint with `oxlint` |
+| `pnpm test` | Run unit tests (90 tests across 36 suites) |
+| `pnpm format` | Format with `oxfmt` |
+| `pnpm tauri:dev` | Launch Tauri desktop window (dev) |
+| `pnpm tauri:build` | Build Windows `.exe`, NSIS, and `.msi` installers |
 
-Artifacts:
+Additional verification: `cargo test` in `src-tauri/` (2 Rust SSRF tests) and `verify/attachment-policy.check.mjs` (510 states, 11,985 transitions exhaustive check).
 
-- Executable: `src-tauri/target/release/Light_Seek.exe`
-- Installers: `src-tauri/target/release/bundle/`
+Build details and architecture notes are documented in [`HANDOVER.md`](HANDOVER.md); see [`DOCS.md`](DOCS.md) for the complete docs map and [`CHANGES.md`](CHANGES.md) for the changelog.
 
-Build details, pitfalls, and verification methods are documented in [`HANDOVER.md`](./HANDOVER.md); see [`DOCS.md`](./DOCS.md) for the docs map.
+## Adding a New Provider
 
-## Adding a provider
-
-[`src/config/providers.ts`](./src/config/providers.ts) is the single source of the API origin, default model, and provider capabilities:
+[`src/config/providers.ts`](src/config/providers.ts) is the single source of truth for API origins, default models, and model capabilities:
 
 ```ts
 export const PROVIDERS: ProviderConfig[] = [
@@ -108,43 +201,41 @@ export const PROVIDERS: ProviderConfig[] = [
     defaultModel: 'deepseek-flash',
     enabled: true,
     models: [
-      { id: 'deepseek-flash', label: 'DeepSeek Flash' },
-      { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', serverTools: false },
+      { id: 'deepseek-flash', label: 'DeepSeek Flash', vision: true },
+      { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', vision: false, serverTools: false },
     ],
     auth: 'both',
     effortField: 'output_config',
     effortMap: { low: 'low', medium: 'high', high: 'high', max: 'max' },
     maxTokens: 32768,
-    files: true,              // whether the Files API exists; otherwise attachments are inlined
-    thinkingToggle: true,     // whether the thinking toggle is supported
-    deepseekExtensions: true, // whether DeepSeek extension fields are supported
+    files: true,
+    thinkingToggle: true,
+    deepseekExtensions: true,
     modelsUrl: 'https://api.deepseek.com/models',
+    search: 'deepseek',
   },
-  // Append one entry
+  // Append a new provider entry — no chat UI changes required
 ]
 ```
 
-Run `pnpm tauri:build` again and the request origin and default model change accordingly. No chat component needs to be touched.
-Model-level capabilities are expressed with flags on `ModelConfig`: `vision: false` means images/PDFs are not supported, `serverTools: false` means DeepSeek server tools and title generation are not supported.
+## Known Limitations
 
-## Known limitations
+- **Voice input/read-aloud is DeepSeek only**: depends on DeepSeek's proprietary ASR/TTS endpoints.
+- **Forced-thinking models cannot disable thinking**: e.g., `MiniMax-M4`, `MiniMax-M3.1-Flash`, `kimi-k3*`, `glm-5.4`, `glm-5.3`.
+- **OpenCode Go is experimental BYOK**: certain zero-quota/contributor models may require enabling workspace privacy options in the OpenCode console.
+- **Browser dev mode key storage**: only plain web dev mode falls back to `localStorage`; desktop builds always use Windows Credential Manager (`keyring`).
+- **Windows-focused**: macOS/Linux builds are not currently packaged (contributions welcome!).
 
-- **Browser dev mode key storage**: on desktop builds, API keys are encrypted via Windows Credential Manager (`keyring`); only plain browser dev mode falls back to `localStorage`.
-- **Voice is DeepSeek only**: relies on DeepSeek's proprietary ASR/TTS endpoints.
-- **Forced-thinking models cannot disable thinking**: models such as MiniMax M4 and Kimi K3 stream reasoning first.
-- **OpenCode Go is experimental BYOK**: certain contributor/zero-quota models may require enabling workspace privacy options in the OpenCode console.
-- **Requires WebView2 Runtime**: included with Windows 10/11.
+## Contributing & Support
 
-## Data and privacy
+If Light_Seek saves you time or simplifies your multi-model workflow, please consider giving the repository a **Star** — it helps more developers discover a fast, private, lightweight alternative to bloated AI clients.
 
-On desktop, your API keys are stored encrypted in the Windows Credential Manager (never exported or logged; legacy `localStorage` keys are migrated automatically and wiped only after readback verification succeeds). Non-sensitive UI settings live in `localStorage`, while conversations, margin threads, search indexes, and original attachments stay in local IndexedDB (`DB_VERSION = 12`).
+Bug reports, feature ideas, and pull requests are welcome via [GitHub Issues](https://github.com/haorantang1999/Light_Seek/issues).
 
-History import and export in Settings use ZIP v4 archives (fully compatible with v1–v3). Importing uses staging + single-transaction replacement; exports include conversations, swarm snapshots, margin threads, and locally available original images, and strictly exclude API keys and settings.
+## Topics / Keywords
 
-## Keywords / Topics
-
-`windows` · `desktop-app` · `tauri` · `rust` · `react` · `typescript` · `ai-chat` · `llm` · `chatbot` · `multi-provider` · `deepseek` · `qwen` · `minimax` · `kimi` · `glm` · `swarm` · `mixture-of-agents` · `markdown` · `katex` · `mermaid` · `local-first` · `openai-compatible`
+`windows-ai-chat` · `deepseek-desktop-client` · `tauri-2` · `rust` · `react-18` · `typescript` · `multi-model-ai-chat` · `byok` · `local-first` · `mixture-of-agents` · `swarm-mode` · `llm-arena` · `deepseek` · `qwen` · `minimax` · `kimi` · `glm` · `opencode-go` · `openai-compatible` · `anthropic-compatible` · `docx-pdf-ai` · `markdown-katex-mermaid`
 
 ## License
 
-[MIT](LICENSE). This project retains the upstream copyright notice `Copyright (c) 2026 DeepSeek`. The build copies the license to `dist/LICENSE`; include it when distributing the app. Third-party dependencies are subject to their own licenses.
+[MIT](LICENSE) — retains upstream notice `Copyright (c) 2026 DeepSeek`. The build copies `LICENSE` into `dist/LICENSE`; include it when redistributing. Third-party dependencies are subject to their respective licenses.
