@@ -480,7 +480,7 @@ describe('property: Split-Pane Arena concurrency, out-of-order completion, abort
   })
 })
 
-describe('Swarm v2: per-provider built-in web search & current date reminder', () => {
+describe('Swarm v2: per-member isolated DeepSeek Search & native fallback', () => {
   const openaiStream = (text: string): Response =>
     sseResponse([
       `data: ${JSON.stringify({ choices: [{ delta: { content: text }, finish_reason: null }] })}\n\n`,
@@ -488,18 +488,86 @@ describe('Swarm v2: per-provider built-in web search & current date reminder', (
       'data: [DONE]\n\n',
     ])
 
-  it('forwards each provider web search parameter and latestReminder when search is enabled, and omits them when disabled', async () => {
+  it('gives every member its own query plan, DeepSeek Search calls, and strictly isolated results', async () => {
     resetSettings()
-    useSettings.setState({ search: true })
+    useSettings.setState({
+      search: true,
+      apiKeys: {
+        deepseek: 'sk-ds',
+        minimax: 'sk-mm',
+        kimi: 'sk-km',
+        qwen: 'sk-qw',
+        'opencode-go': 'sk-oc',
+      },
+      fetchedModels: {
+        'opencode-go': [{ id: 'gpt-6-luna', label: 'GPT-6 Luna', recommendedApi: 'openai' }],
+      },
+    })
 
-    const captured: Array<{ url: string; body: Record<string, unknown> }> = []
+    const searchQueriesCalled: string[] = []
+    const streamBodies: Array<{ url: string; model: string; body: Record<string, unknown> }> = []
+
+    const queryPlanByModel: Record<string, string[]> = {
+      'deepseek-flash': ['罗宇杰 讲座 清华'],
+      'MiniMax-M4': ['罗宇杰 木构建筑 理论'],
+      'qwen4-max': ['罗宇杰 代表作品 奖项'],
+      'gpt-6-luna': ['Luo Yujie timber architecture'],
+    }
+    const resultMarkerByQuery: Record<string, { url: string; title: string; summary: string }> = {
+      '罗宇杰 讲座 清华': {
+        url: 'https://example.com/ds-lecture',
+        title: 'DS独家讲座纪要',
+        summary: 'MARKER_DS_ONLY',
+      },
+      '罗宇杰 木构建筑 理论': {
+        url: 'https://example.com/mm-theory',
+        title: 'MM独家理论访谈',
+        summary: 'MARKER_MM_ONLY',
+      },
+      '罗宇杰 代表作品 奖项': {
+        url: 'https://example.com/qw-works',
+        title: 'QW独家作品清单',
+        summary: 'MARKER_QW_ONLY',
+      },
+      'Luo Yujie timber architecture': {
+        url: 'https://example.com/oc-en',
+        title: 'OC English Feature',
+        summary: 'MARKER_OC_ONLY',
+      },
+    }
+
     currentHandler = async (url, body) => {
-      captured.push({ url, body })
-      if (url.includes('dashscope.aliyuncs.com')) {
-        return openaiStream('qwen searched answer')
+      if (url.includes('/v1/tools/search')) {
+        const query = String(body.query ?? '')
+        searchQueriesCalled.push(query)
+        const hit = resultMarkerByQuery[query]
+        return jsonResponse({
+          results: hit
+            ? [{ ...hit, snippet: hit.summary, rerank_score: 2.5, site_name: 'example.com' }]
+            : [],
+        })
       }
       if (body.stream === true) {
-        return anthropicStream(String(body.model ?? ''), 'anthropic searched answer')
+        streamBodies.push({ url, model: String(body.model ?? ''), body })
+        if (url.includes('dashscope.aliyuncs.com') || url.includes('opencode.ai')) {
+          return openaiStream('openai isolated answer')
+        }
+        return anthropicStream(String(body.model ?? ''), 'anthropic isolated answer')
+      }
+      // 成员独立规划关键词的非流式请求
+      const model = String(body.model ?? '')
+      const system =
+        typeof body.system === 'string'
+          ? body.system
+          : Array.isArray(body.messages)
+            ? JSON.stringify(body.messages)
+            : ''
+      if (system.includes('JSON 字符串数组')) {
+        const text = JSON.stringify(queryPlanByModel[model] ?? ['fallback'])
+        if (url.includes('dashscope.aliyuncs.com') || url.includes('opencode.ai')) {
+          return jsonResponse({ choices: [{ message: { content: text } }] })
+        }
+        return jsonResponse({ content: [{ type: 'text', text }] })
       }
       return jsonResponse({ content: [{ type: 'text', text: '汇总结果' }] })
     }
@@ -507,7 +575,7 @@ describe('Swarm v2: per-provider built-in web search & current date reminder', (
     const u1: UserMessage = {
       id: 'u-search',
       role: 'user',
-      content: '2026 年最新机器人开源框架有哪些？',
+      content: '搜索罗宇杰讲座内容以及他的理论与实践',
       files: [],
       createdAt: 1,
     }
@@ -537,46 +605,65 @@ describe('Swarm v2: per-provider built-in web search & current date reminder', (
         { providerId: 'deepseek', model: 'deepseek-flash' },
         { providerId: 'minimax', model: 'MiniMax-M4' },
         { providerId: 'qwen', model: 'qwen4-max' },
-        { providerId: 'deepseek', model: 'deepseek-v4-pro' },
+        { providerId: 'opencode-go', model: 'gpt-6-luna' },
       ],
     })
 
-    const dsFlash = captured.find((c) => c.body.model === 'deepseek-flash' && c.body.stream === true)
-    const mm = captured.find((c) => c.body.model === 'MiniMax-M4' && c.body.stream === true)
-    const qw = captured.find((c) => c.body.model === 'qwen4-max' && c.body.stream === true)
-    const dsPro = captured.find((c) => c.body.model === 'deepseek-v4-pro' && c.body.stream === true)
-
-    assert.ok(dsFlash, 'deepseek-flash request captured')
-    assert.ok(
-      Array.isArray(dsFlash.body.tools) &&
-        dsFlash.body.tools.some((t) => (t as { type?: string }).type === 'deepseek_web_search'),
-      'DeepSeek Flash must enable deepseek_web_search'
-    )
-    assert.ok(
-      Array.isArray(dsFlash.body.messages) &&
-        dsFlash.body.messages.some((m) => (m as { role?: string }).role === 'latest_reminder'),
-      'DeepSeek Flash must receive latest_reminder with current date'
+    // 4 个成员都各自调用了 DeepSeek Search，且关键词互不相同
+    assert.equal(searchQueriesCalled.length, 4)
+    assert.deepEqual(
+      new Set(searchQueriesCalled),
+      new Set(Object.keys(resultMarkerByQuery))
     )
 
-    assert.ok(mm, 'MiniMax-M4 request captured')
-    assert.ok(
-      Array.isArray(mm.body.tools) &&
-        mm.body.tools.some((t) => (t as { type?: string }).type === 'web_search_20250305'),
-      'MiniMax M4 must enable web_search_20250305'
+    // 严格隔离校验：每个成员的流式请求只能包含自己那一份 MARKER，绝不能混入其他成员结果
+    const markers = ['MARKER_DS_ONLY', 'MARKER_MM_ONLY', 'MARKER_QW_ONLY', 'MARKER_OC_ONLY']
+    const expectedMarkerByModel: Record<string, string> = {
+      'deepseek-flash': 'MARKER_DS_ONLY',
+      'MiniMax-M4': 'MARKER_MM_ONLY',
+      'qwen4-max': 'MARKER_QW_ONLY',
+      'gpt-6-luna': 'MARKER_OC_ONLY',
+    }
+    for (const [model, ownMarker] of Object.entries(expectedMarkerByModel)) {
+      const entry = streamBodies.find((item) => item.model === model)
+      assert.ok(entry, `stream request captured for ${model}`)
+      const serialized = JSON.stringify(entry.body)
+      assert.ok(serialized.includes(ownMarker), `${model} must receive its own search result`)
+      for (const other of markers) {
+        if (other !== ownMarker) {
+          assert.equal(
+            serialized.includes(other),
+            false,
+            `${model} must NOT receive another member's result (${other})`
+          )
+        }
+      }
+      // 走独立 DeepSeek 检索时，不重复开启厂商原生搜索参数
+      assert.equal(entry.body.enable_search, undefined)
+      assert.equal(
+        Array.isArray(entry.body.tools) &&
+          entry.body.tools.some(
+            (t) =>
+              (t as { type?: string }).type === 'deepseek_web_search' ||
+              (t as { type?: string }).type === 'web_search_20250305'
+          ),
+        false
+      )
+    }
+
+    // 快照中逐成员记录了各自的检索词与来源数
+    const saved = useChatStore.getState().sessionCache['s-swarm-search'].messages.find(
+      (m) => m.id === 'a-search'
     )
-    assert.ok(
-      typeof mm.body.system === 'string' && mm.body.system.length > 0,
-      'MiniMax M4 must receive folded latest_reminder date context in system'
-    )
+    assert.equal(saved?.role, 'assistant')
+    for (const member of saved.swarmSnapshot?.members ?? []) {
+      assert.equal(member.searchCount, 1)
+      assert.deepEqual(member.searchQueries, queryPlanByModel[member.model])
+    }
 
-    assert.ok(qw, 'qwen4-max request captured')
-    assert.equal(qw.body.enable_search, true, 'Qwen must enable enable_search: true')
-
-    assert.ok(dsPro, 'deepseek-v4-pro request captured')
-    assert.equal(dsPro.body.tools, undefined, 'deepseek-v4-pro (serverTools:false) must not send tools')
-
-    // 关闭联网搜索时，各成员不应下发搜索工具/开关
-    captured.length = 0
+    // 关闭联网搜索时，不发起 DeepSeek Search 也不下发厂商原生搜索开关
+    searchQueriesCalled.length = 0
+    streamBodies.length = 0
     await runSwarm('s-swarm-search', u1, a1, {
       managerProvider: 'deepseek',
       managerModel: 'deepseek-v4-pro',
@@ -587,16 +674,84 @@ describe('Swarm v2: per-provider built-in web search & current date reminder', (
         { providerId: 'qwen', model: 'qwen4-max' },
       ],
     })
-    const dsFlashOff = captured.find((c) => c.body.model === 'deepseek-flash' && c.body.stream === true)
-    const mmOff = captured.find((c) => c.body.model === 'MiniMax-M4' && c.body.stream === true)
-    const qwOff = captured.find((c) => c.body.model === 'qwen4-max' && c.body.stream === true)
+    assert.equal(searchQueriesCalled.length, 0)
+    assert.equal(streamBodies.find((item) => item.model === 'MiniMax-M4')?.body.tools, undefined)
+    assert.equal(streamBodies.find((item) => item.model === 'qwen4-max')?.body.enable_search, undefined)
+  })
 
-    assert.equal(
-      Array.isArray(dsFlashOff?.body.tools) &&
-        dsFlashOff.body.tools.some((t) => (t as { type?: string }).type === 'deepseek_web_search'),
-      false
+  it('falls back to per-provider native web search when no DeepSeek API key is configured', async () => {
+    resetSettings()
+    useSettings.setState({
+      search: true,
+      apiKeys: {
+        minimax: 'sk-mm',
+        qwen: 'sk-qw',
+      },
+    })
+
+    const captured: Array<{ url: string; body: Record<string, unknown> }> = []
+    currentHandler = async (url, body) => {
+      captured.push({ url, body })
+      if (url.includes('dashscope.aliyuncs.com')) {
+        return openaiStream('qwen native searched answer')
+      }
+      if (body.stream === true) {
+        return anthropicStream(String(body.model ?? ''), 'minimax native searched answer')
+      }
+      return jsonResponse({ choices: [{ message: { content: '汇总结果' } }] })
+    }
+
+    const u1: UserMessage = { id: 'u-native', role: 'user', content: '2026 年机器人新进展', files: [], createdAt: 1 }
+    const a1: AssistantMessage = {
+      id: 'a-native',
+      role: 'assistant',
+      createdAt: 2,
+      providerId: 'qwen',
+      model: 'qwen3.8-max',
+      thinking: false,
+      search: true,
+      prefix: true,
+      status: 'pending',
+      blocks: [],
+    }
+    const session = appendBranch(
+      { id: 's-swarm-native', title: 'Swarm Native', createdAt: 1, updatedAt: 2, rootMessageId: null, messages: [] },
+      null,
+      [u1, a1]
     )
-    assert.equal(mmOff?.body.tools, undefined)
-    assert.equal(qwOff?.body.enable_search, undefined)
+    seedSession(session)
+
+    await runSwarm('s-swarm-native', u1, a1, {
+      managerProvider: 'qwen',
+      managerModel: 'qwen3.8-max',
+      members: [
+        { providerId: 'minimax', model: 'MiniMax-M4' },
+        { providerId: 'qwen', model: 'qwen4-max' },
+      ],
+    })
+
+    assert.equal(captured.some((c) => c.url.includes('/v1/tools/search')), false)
+    const mm = captured.find((c) => c.body.model === 'MiniMax-M4' && c.body.stream === true)
+    const qw = captured.find((c) => c.body.model === 'qwen4-max' && c.body.stream === true)
+    assert.ok(
+      Array.isArray(mm?.body.tools) &&
+        mm.body.tools.some((t) => (t as { type?: string }).type === 'web_search_20250305')
+    )
+    assert.equal(qw?.body.enable_search, true)
+  })
+})
+
+describe('parsePlannedQueries', () => {
+  it('parses fenced JSON arrays, numbered lists, deduplicates, and falls back cleanly', async () => {
+    const { parsePlannedQueries } = await import('../src/services/deepseekSearch.js')
+    assert.deepEqual(
+      parsePlannedQueries('```json\n["罗宇杰 讲座", "罗宇杰 木构", "罗宇杰 讲座"]\n```', 'fallback'),
+      ['罗宇杰 讲座', '罗宇杰 木构']
+    )
+    assert.deepEqual(
+      parsePlannedQueries('1. 词条一\n2. 词条二\n3. 词条三\n4. 词条四', 'fallback'),
+      ['词条一', '词条二', '词条三']
+    )
+    assert.deepEqual(parsePlannedQueries('   ', '  原始问题文本  '), ['原始问题文本'])
   })
 })

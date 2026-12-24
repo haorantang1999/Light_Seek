@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { PROVIDERS, getProvider } from '../../config/providers.js'
+import { PROVIDERS, getProvider, modelSupportsSearch } from '../../config/providers.js'
 import { useTranslate } from '../../i18n/index.js'
 import { sendMessage } from '../../services/chat/store.js'
 import { MAX_MEMBERS, MIN_MEMBERS, type SwarmMember } from '../../services/chat/swarm.js'
@@ -228,6 +228,15 @@ export const SwarmRosterModal = ({ sessionId }: { sessionId: string | null }) =>
       <div className={styles.rows}>
         {members.map((member, index) => {
           const label = t('swarmMemberLabel', { index: String(index + 1) })
+          const hasDeepSeekKey = Boolean(apiKeys.deepseek?.trim())
+          const hasNativeSearch = modelSupportsSearch(member.providerId, member.model)
+          const searchBadge = enableSearch
+            ? hasDeepSeekKey
+              ? { text: t('swarmSearchModeDeepSeek'), tone: 'active' as const }
+              : hasNativeSearch
+                ? { text: t('swarmSearchModeNative'), tone: 'active' as const }
+                : { text: t('swarmSearchModeNone'), tone: 'muted' as const }
+            : null
           return (
             <div key={index} className={styles.row}>
               <span className={styles.rowLabel}>{label}</span>
@@ -238,6 +247,17 @@ export const SwarmRosterModal = ({ sessionId }: { sessionId: string | null }) =>
                 (value) => changeMember(index, { model: value }),
                 label
               )}
+              {searchBadge ? (
+                <span
+                  className={
+                    searchBadge.tone === 'active'
+                      ? styles.searchModeBadge
+                      : styles.searchModeMuted
+                  }
+                >
+                  {searchBadge.text}
+                </span>
+              ) : null}
               <Button
                 variant="outlined"
                 size="s"
@@ -278,7 +298,9 @@ export const SwarmRosterModal = ({ sessionId }: { sessionId: string | null }) =>
           />
           <span>{t('swarmSearchToggle')}</span>
         </label>
-        <p className={styles.optionHint}>{t('swarmSearchHint')}</p>
+        <p className={styles.optionHint}>
+          {apiKeys.deepseek?.trim() ? t('swarmSearchHintDeepSeek') : t('swarmSearchHint')}
+        </p>
       </div>
       <div className={styles.optionBox}>
         <label className={styles.optionLabel}>

@@ -16,7 +16,8 @@ import {
   readErrorResponse,
   sendRequest,
 } from './http.js'
-import type { Channel, CompleteResult, Effort, HttpFetcher, ModelSpec } from './types.js'
+import type { Channel, CompleteResult, HttpFetcher, ModelSpec } from './types.js'
+import { isRecord, pickSupportedEffort } from './utils.js'
 
 type ResponsesInputPart =
   | { type: 'input_text'; text: string }
@@ -26,27 +27,6 @@ type ResponsesInputPart =
 type ResponsesInputItem = {
   role: 'user' | 'assistant'
   content: string | ResponsesInputPart[]
-}
-
-const EFFORT_RANK = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
-
-const pickSupportedEffort = (effort: Effort, supported?: string[]): string => {
-  const usable = supported?.filter((item) => item !== 'none')
-  if (!usable || usable.length === 0 || usable.includes(effort)) {
-    return effort
-  }
-  const targetRank = EFFORT_RANK.indexOf(effort)
-  for (let i = targetRank + 1; i < EFFORT_RANK.length; i += 1) {
-    if (usable.includes(EFFORT_RANK[i])) {
-      return EFFORT_RANK[i]
-    }
-  }
-  for (let i = targetRank - 1; i >= 0; i -= 1) {
-    if (usable.includes(EFFORT_RANK[i])) {
-      return EFFORT_RANK[i]
-    }
-  }
-  return usable[0]
 }
 
 const toResponsesUserParts = (
@@ -152,9 +132,6 @@ export const buildOpenAIResponsesBody = (
   }
   return wire
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const readUsage = (raw: unknown): MessageUsage | undefined => {
   if (!isRecord(raw)) {

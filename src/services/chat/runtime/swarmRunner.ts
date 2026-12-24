@@ -2,6 +2,14 @@ import { getProvider, modelSupportsSearch } from '../../../config/providers.js'
 import { ApiError, completeOnce, streamChatEvents } from '../../api/client.js'
 import { isRetryableApiError } from '../../api/errors.js'
 import { describeUploadError } from '../../attachments.js'
+import {
+  buildSearchQuerySystemPrompt,
+  executeMemberDeepSeekSearch,
+  formatMemberSearchContext,
+  parsePlannedQueries,
+  toSearchSourceSummaries,
+  type DeepSeekSearchSourceSummary,
+} from '../../deepseekSearch.js'
 import { useSettings } from '../../settings.js'
 import { prefetchUrlsContext } from '../../urlPrefetch.js'
 import { createLatestReminder } from '../latestReminder.js'
@@ -11,7 +19,6 @@ import {
   getReplyThinking,
   settleReply,
   toFileBlocks,
-  toRequestMessages,
 } from '../reply.js'
 import { buildReplyView } from '../view.js'
 import {
@@ -35,11 +42,8 @@ import type {
 } from '../types.js'
 import {
   applyQuotesToUserMessage,
-  inlineLoader,
-  inlineUser,
-  prepareFiles,
-  shouldExtractPdfText,
-  type InlineCache,
+  buildMainBranchRequestMessages,
+  createRequestPreparer,
 } from './requestPrep.js'
 import { persist } from './sessionPersistence.js'
 import {
@@ -66,6 +70,16 @@ const toSnapshotMembers = (cards: SwarmCard[]): SwarmSnapshotMember[] =>
     ...(card.error ? { error: card.error } : {}),
     ...(card.anonymousLabel ? { anonymousLabel: card.anonymousLabel } : {}),
     ...(card.critique ? { critique: card.critique } : {}),
+    ...(card.searchCount !== undefined && card.searchCount > 0
+      ? { searchCount: card.searchCount }
+      : {}),
+    ...(card.searchQueries && card.searchQueries.length > 0
+      ? { searchQueries: card.searchQueries }
+      : {}),
+    ...(card.searchSources && card.searchSources.length > 0
+      ? { searchSources: card.searchSources }
+      : {}),
+    ...(card.searchFailed ? { searchFailed: true } : {}),
   }))
 
 /**
@@ -90,39 +104,12 @@ export const runSwarm = async (
   const settings = useSettings.getState()
   const { apiKeys, effort } = settings
   const swarmSearch = roster.search ?? settings.search
+  const deepseekSearchKey = apiKeys.deepseek?.trim() ?? ''
+  const useDeepSeekIsolatedSearch = swarmSearch && Boolean(deepseekSearchKey)
   const latestReminder = createLatestReminder(settings)
   // 成员按设计不深度思考；强制思考的厂商无法关闭，用最低档尽量缩短思考时间
   const memberEffort = 'low' as const
-  const cache: InlineCache = new Map()
-  const load = inlineLoader(sessionId)
-
-  const preparedByProvider = new Map<string, Promise<{ question: UserMessage }>>()
-  const prepareFor = (providerId: string, model: string) => {
-    const provider = getProvider(providerId)
-    const pdfAsText = !provider.files && shouldExtractPdfText(providerId, model)
-    // 附件准备结果（尤其视觉能力校验）与具体模型相关，不能只按厂商共享
-    const cacheKey = `${providerId}:${model}:${pdfAsText ? 'pdf-text' : 'raw'}`
-    const cached = preparedByProvider.get(cacheKey)
-    if (cached) {
-      return cached
-    }
-    const task = (async () => {
-      if (provider.files) {
-        return prepareFiles(
-          sessionId,
-          { history: [], question },
-          controller.signal,
-          providerId,
-          model
-        )
-      }
-      return {
-        question: await inlineUser(question, cache, controller.signal, load, model, providerId),
-      }
-    })()
-    preparedByProvider.set(cacheKey, task)
-    return task
-  }
+  const prepareFor = createRequestPreparer(sessionId, [], question, controller.signal)
 
   const cards: SwarmCard[] = roster.members.map((member, index) => ({
     id: `${reply.id}-${index}`,
@@ -181,13 +168,16 @@ export const runSwarm = async (
   try {
     const answers = await Promise.all(
       roster.members.map(async (member, index) => {
-        const memberSearch = swarmSearch && modelSupportsSearch(member.providerId, member.model)
+        const useNativeSearch =
+          !useDeepSeekIsolatedSearch &&
+          swarmSearch &&
+          modelSupportsSearch(member.providerId, member.model)
         let draft: AssistantMessage = {
           ...createReply(),
           model: member.model,
           providerId: member.providerId,
           thinking: false,
-          search: memberSearch,
+          search: useNativeSearch,
           prefix: false,
         }
         const blockIndexes = new Map<number, number>()
@@ -197,11 +187,98 @@ export const runSwarm = async (
             ? await getSwarmUrlContext()
             : ''
           const quotedQuestion = applyQuotesToUserMessage(prepared.question)
-          const memberQuestion = urlContext
-            ? { ...quotedQuestion, content: `${quotedQuestion.content}\n\n${urlContext}` }
-            : quotedQuestion
-          const messages = toRequestMessages([], memberQuestion, undefined, false, latestReminder)
-          cards[index] = { ...cards[index], status: 'streaming', searching: false, searchCount: 0 }
+
+          // 每位成员拥有完全独立的检索词规划与 DeepSeek Search 结果闭包，互不共享、互不干扰
+          let memberSearchContext = ''
+          let memberSearchQueries: string[] | undefined
+          let memberSearchCount = 0
+          let memberSearchSources: DeepSeekSearchSourceSummary[] | undefined
+          let memberSearchFailed = false
+
+          if (useDeepSeekIsolatedSearch) {
+            cards[index] = {
+              ...cards[index],
+              status: 'streaming',
+              searching: true,
+              searchCount: 0,
+              searchQueries: undefined,
+              searchSources: undefined,
+              searchFailed: false,
+            }
+            schedule()
+
+            const fallbackText = quotedQuestion.content.trim()
+            let plannedQueries: string[] = []
+            try {
+              const queryUserText =
+                fallbackText || '请基于附带图片或文档中的关键实体与主题，生成联网搜索关键词。'
+              const rawQueries = await completeOnce(
+                buildSearchQuerySystemPrompt(latestReminder),
+                queryUserText,
+                controller.signal,
+                'low',
+                {
+                  model: member.model,
+                  files: toFileBlocks(prepared.question.files),
+                  providerId: member.providerId,
+                  apiKey: apiKeys[member.providerId] ?? '',
+                  sessionId: `swarm:${sessionId}:search:${index}`,
+                  purpose: 'swarm_member',
+                }
+              )
+              plannedQueries = parsePlannedQueries(rawQueries, fallbackText)
+            } catch (error) {
+              if (controller.signal.aborted) {
+                throw error
+              }
+              plannedQueries = parsePlannedQueries('', fallbackText)
+            }
+
+            if (plannedQueries.length > 0) {
+              memberSearchQueries = plannedQueries
+              cards[index] = {
+                ...cards[index],
+                searching: true,
+                searchQueries: plannedQueries,
+              }
+              schedule()
+              try {
+                const bundle = await executeMemberDeepSeekSearch(
+                  deepseekSearchKey,
+                  plannedQueries,
+                  {
+                    oriQuestion: question.content,
+                    signal: controller.signal,
+                  }
+                )
+                memberSearchQueries = bundle.queries
+                memberSearchCount = bundle.results.length
+                memberSearchSources = toSearchSourceSummaries(bundle.results)
+                memberSearchContext = formatMemberSearchContext(bundle)
+              } catch (error) {
+                if (controller.signal.aborted) {
+                  throw error
+                }
+                memberSearchFailed = true
+              }
+            }
+          }
+
+          const extraContexts = [memberSearchContext, urlContext].filter(Boolean).join('\n\n')
+          const messages = buildMainBranchRequestMessages([], prepared.question, {
+            thinking: false,
+            latestReminder,
+            urlContext: extraContexts || undefined,
+          })
+          cards[index] = {
+            ...cards[index],
+            status: 'streaming',
+            searching: false,
+            searchCount: memberSearchCount,
+            ...(memberSearchQueries ? { searchQueries: memberSearchQueries } : {}),
+            ...(memberSearchSources ? { searchSources: memberSearchSources } : {}),
+            ...(memberSearchFailed ? { searchFailed: true } : {}),
+          }
           schedule()
           const events = streamChatEvents(
             apiKeys[member.providerId] ?? '',
@@ -210,7 +287,7 @@ export const runSwarm = async (
               system: '',
               messages,
               thinking: { type: 'disabled' },
-              search: memberSearch,
+              search: useNativeSearch,
               effort: memberEffort,
               ...(wantsTitle && index === 0 ? { title: { enabled: true } } : {}),
             },
@@ -234,7 +311,7 @@ export const runSwarm = async (
               text: getReplyText(draft),
               thinking: getReplyThinking(draft),
               searching,
-              searchCount: view.searchResults.length,
+              searchCount: useDeepSeekIsolatedSearch ? memberSearchCount : view.searchResults.length,
             }
             schedule()
           }

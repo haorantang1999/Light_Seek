@@ -233,6 +233,28 @@
   font-weight: 500;
 }
 
+.searchFailedBadge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.12);
+  color: var(--dsw-static-amber-600);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.searchQueriesBar {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-markdown-code-block);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .critiqueBox {
   margin-top: 8px;
   padding-top: 8px;

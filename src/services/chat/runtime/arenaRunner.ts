@@ -13,11 +13,7 @@ import type { AssistantMessage, Message, UserMessage } from '../types.js'
 import {
   buildMainBranchRequestMessages,
   composeSystemPrompt,
-  inlineLoader,
-  inlineUser,
-  prepareFiles,
-  shouldExtractPdfText,
-  type InlineCache,
+  createRequestPreparer,
 } from './requestPrep.js'
 import { persist } from './sessionPersistence.js'
 import {
@@ -57,37 +53,8 @@ export const runArena = async (
   set((state) => ({ streaming: { ...state.streaming, [sessionId]: masterController } }))
 
   const settings = useSettings.getState()
-  const cache: InlineCache = new Map()
-  const load = inlineLoader(sessionId)
-
-  const preparedBySlotKey = new Map<string, Promise<{ history: Message[]; question: UserMessage }>>()
-  const prepareFor = (providerId: string, model: string, signal: AbortSignal) => {
-    const provider = getProvider(providerId)
-    const pdfAsText = !provider.files && shouldExtractPdfText(providerId, model)
-    const cacheKey = `${providerId}:${model}:${pdfAsText ? 'pdf-text' : 'raw'}`
-    const cached = preparedBySlotKey.get(cacheKey)
-    if (cached) {
-      return cached
-    }
-    const task = (async () => {
-      if (provider.files) {
-        const res = await prepareFiles(sessionId, { history, question }, signal, providerId, model)
-        return { history: res.history, question: res.question }
-      }
-      const inlinedHistory: Message[] = []
-      for (const msg of history) {
-        inlinedHistory.push(
-          msg.role === 'user'
-            ? await inlineUser(msg, cache, signal, load, model, providerId)
-            : msg
-        )
-      }
-      const inlinedQuestion = await inlineUser(question, cache, signal, load, model, providerId)
-      return { history: inlinedHistory, question: inlinedQuestion }
-    })()
-    preparedBySlotKey.set(cacheKey, task)
-    return task
-  }
+  // 附件准备缓存绑定 masterController.signal，避免单个槽位取消后污染共享准备任务
+  const prepareFor = createRequestPreparer(sessionId, history, question, masterController.signal)
 
   let sharedUrlPromise: Promise<string> | null = null
   const getSharedUrlContext = () => {
@@ -134,7 +101,10 @@ export const runArena = async (
         }
         let preparing = true
         try {
-          const prepared = await prepareFor(providerId, model, slotController.signal)
+          const prepared = await prepareFor(providerId, model)
+          if (slotController.signal.aborted) {
+            throw new DOMException('Aborted', 'AbortError')
+          }
           preparing = false
           const urlContext = !getProvider(providerId).deepseekExtensions
             ? await getSharedUrlContext()

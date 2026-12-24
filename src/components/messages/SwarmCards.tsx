@@ -62,9 +62,18 @@ const SwarmCardView = memo(function SwarmCardView({
           <span className={styles.anonBadge}>{card.anonymousLabel}</span>
         ) : null}
         {card.searchCount && card.searchCount > 0 ? (
-          <span className={styles.searchBadge}>
+          <span
+            className={styles.searchBadge}
+            title={
+              card.searchQueries && card.searchQueries.length > 0
+                ? t('swarmCardSearchQueries', { queries: card.searchQueries.join(' · ') })
+                : undefined
+            }
+          >
             {t('swarmCardSearchedCount', { count: String(card.searchCount) })}
           </span>
+        ) : card.searchFailed ? (
+          <span className={styles.searchFailedBadge}>{t('swarmCardSearchFailed')}</span>
         ) : null}
         {card.text && card.status !== 'streaming' ? (
           <button type="button" className={styles.cardAction} onClick={() => void copy()}>
@@ -79,6 +88,14 @@ const SwarmCardView = memo(function SwarmCardView({
               : t(CARD_STATUS_LABEL[card.status])}
         </span>
       </div>
+      {card.searchQueries && card.searchQueries.length > 0 ? (
+        <div
+          className={styles.searchQueriesBar}
+          title={card.searchQueries.join(' · ')}
+        >
+          {t('swarmCardSearchQueries', { queries: card.searchQueries.join(' · ') })}
+        </div>
+      ) : null}
       <div className={styles.cardBody}>
         {card.text ? (
           <>
@@ -160,6 +177,10 @@ export const SwarmSnapshotBanner = memo(function SwarmSnapshotBanner({
     error: member.error,
     anonymousLabel: member.anonymousLabel,
     critique: member.critique,
+    searchCount: member.searchCount,
+    searchQueries: member.searchQueries,
+    searchSources: member.searchSources,
+    searchFailed: member.searchFailed,
   }))
 
   return (

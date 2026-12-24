@@ -349,6 +349,45 @@ export const prepareRequest = async (
   }
 }
 
+/**
+ * 为多模型并发场景（Arena / Swarm）构造共享附件准备器：
+ * 按「厂商 + 模型 + PDF 提取模式」去重缓存，且统一绑定外层信号，
+ * 避免单个并发槽位取消时污染共享缓存中的准备任务。
+ */
+export const createRequestPreparer = (
+  sessionId: string,
+  history: Message[],
+  question: UserMessage,
+  signal: AbortSignal
+) => {
+  const cache: InlineCache = new Map()
+  const load = inlineLoader(sessionId)
+  const preparedByKey = new Map<string, Promise<{ history: Message[]; question: UserMessage }>>()
+
+  return (providerId: string, model: string) => {
+    const provider = getProvider(providerId)
+    const pdfAsText = !provider.files && shouldExtractPdfText(providerId, model)
+    // 附件准备结果（尤其视觉能力校验与 Office 文本回退）与具体模型相关，不能只按厂商共享
+    const cacheKey = `${providerId}:${model}:${pdfAsText ? 'pdf-text' : 'raw'}`
+    const cached = preparedByKey.get(cacheKey)
+    if (cached) {
+      return cached
+    }
+    const task = (async () => {
+      if (provider.files) {
+        const res = await prepareFiles(sessionId, { history, question }, signal, providerId, model)
+        return { history: res.history, question: res.question }
+      }
+      return {
+        history: await inlineMessages(history, cache, signal, load, model, providerId),
+        question: await inlineUser(question, cache, signal, load, model, providerId),
+      }
+    })()
+    preparedByKey.set(cacheKey, task)
+    return task
+  }
+}
+
 const collectServerFileIds = (request: StreamRequest): Set<string> => {
   const ids = new Set<string>()
   const add = (files: FileAttachment[]) => {

@@ -48,6 +48,7 @@ import type {
   ThinkingMode,
   UsageSnapshot,
 } from './types.js'
+import { isRecord, pickSupportedEffort, readNumber } from './utils.js'
 
 const ANTHROPIC_VERSION = '2023-06-01'
 
@@ -59,28 +60,7 @@ const ANTHROPIC_BUDGET_TOKENS: Record<Effort, number> = {
   max: 16384,
 }
 
-const EFFORT_RANK = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
-
 type GoProtocol = 'anthropic' | 'openai' | 'responses' | 'gemini'
-
-const pickSupportedEffort = (effort: Effort, supported?: string[]): string => {
-  const usable = supported?.filter((item) => item !== 'none')
-  if (!usable || usable.length === 0 || usable.includes(effort)) {
-    return effort
-  }
-  const targetRank = EFFORT_RANK.indexOf(effort)
-  for (let i = targetRank + 1; i < EFFORT_RANK.length; i += 1) {
-    if (usable.includes(EFFORT_RANK[i])) {
-      return EFFORT_RANK[i]
-    }
-  }
-  for (let i = targetRank - 1; i >= 0; i -= 1) {
-    if (usable.includes(EFFORT_RANK[i])) {
-      return EFFORT_RANK[i]
-    }
-  }
-  return usable[0]
-}
 
 /** 兼容旧版缓存（缺少 thinkingApi 字段）：Claude 走 adaptive，其余 Anthropic 模型走 budget */
 const inferAnthropicThinkingApi = (
@@ -175,12 +155,6 @@ export const buildOpenCodeAnthropicBody = (
   wire.thinking = { type: 'enabled', budget_tokens: budgetTokens }
   return wire
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
-const readNumber = (value: unknown): number | undefined =>
-  typeof value === 'number' && Number.isFinite(value) ? value : undefined
 
 const normalizeModality = (raw: string): InputModality | null => {
   const lower = raw.trim().toLowerCase()

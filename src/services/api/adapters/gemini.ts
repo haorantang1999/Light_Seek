@@ -17,7 +17,8 @@ import {
   readErrorResponse,
   sendRequest,
 } from './http.js'
-import type { Channel, CompleteResult, Effort, HttpFetcher, ModelSpec } from './types.js'
+import type { Channel, CompleteResult, HttpFetcher, ModelSpec } from './types.js'
+import { isRecord, pickSupportedEffort } from './utils.js'
 
 type GeminiPart =
   | { text: string }
@@ -26,27 +27,6 @@ type GeminiPart =
 type GeminiContent = {
   role: 'user' | 'model'
   parts: GeminiPart[]
-}
-
-const EFFORT_RANK = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
-
-const pickSupportedThinkingLevel = (effort: Effort, supported?: string[]): string => {
-  const usable = supported?.filter((item) => item !== 'none')
-  if (!usable || usable.length === 0 || usable.includes(effort)) {
-    return effort
-  }
-  const targetRank = EFFORT_RANK.indexOf(effort)
-  for (let i = targetRank + 1; i < EFFORT_RANK.length; i += 1) {
-    if (usable.includes(EFFORT_RANK[i])) {
-      return EFFORT_RANK[i]
-    }
-  }
-  for (let i = targetRank - 1; i >= 0; i -= 1) {
-    if (usable.includes(EFFORT_RANK[i])) {
-      return EFFORT_RANK[i]
-    }
-  }
-  return usable[0]
 }
 
 const toGeminiUserParts = (
@@ -118,7 +98,7 @@ export const buildGeminiBody = (
 
   if (spec.thinking !== 'none' && thinkingEnabled) {
     const level = body.effort
-      ? pickSupportedThinkingLevel(body.effort, spec.effortValues)
+      ? pickSupportedEffort(body.effort, spec.effortValues)
       : 'high'
     generationConfig.thinkingConfig = {
       thinkingLevel: level,
@@ -131,9 +111,6 @@ export const buildGeminiBody = (
     generationConfig,
   }
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const mapFinishReason = (reason: string): StopReason => {
   switch (reason) {

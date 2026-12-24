@@ -310,10 +310,16 @@ export const en = {
   sandboxOpaqueHint: 'Opaque sandbox · No access to local storage or desktop IPC',
 
   // v0.2 Swarm v2 & Branch Diff
-  swarmSearchToggle: 'Enable built-in web search for members',
-  swarmSearchHint: 'Members with built-in search (DeepSeek Flash / MiniMax / Qwen) will use their provider web search; others automatically skip it.',
+  swarmSearchToggle: 'Enable isolated web search per member',
+  swarmSearchHint: 'Without a DeepSeek API key, members with native search (DeepSeek Flash / MiniMax / Qwen) use their provider search; others are skipped.',
+  swarmSearchHintDeepSeek: 'DeepSeek API key detected: each member (including OpenCode Go / Kimi / GLM) plans its own queries and calls DeepSeek Search independently with strictly isolated results.',
+  swarmSearchModeDeepSeek: 'DeepSeek isolated',
+  swarmSearchModeNative: 'Native search',
+  swarmSearchModeNone: 'No search',
   swarmCardSearching: 'Searching…',
   swarmCardSearchedCount: '{count} sources',
+  swarmCardSearchFailed: 'Search failed',
+  swarmCardSearchQueries: 'Queries: {queries}',
   swarmCrossCritiqueToggle: 'Anonymous Cross-Critique (+1 round)',
   swarmCrossCritiqueHint: 'Runs a second anonymous round (Plan A/B/C) checking factual hallucinations, edge cases, and contradictions.',
   swarmCritiquing: 'Members are cross-critiquing anonymously…',

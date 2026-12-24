@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AssistantMessage } from './types.js'
+import type { AssistantMessage, SwarmSearchSource } from './types.js'
 
 /** 输入框的键：null（欢迎页 / 新建会话）单独用一个键，避免与真实会话 id 混淆 */
 export const swarmKeyOf = (sessionId: string | null): string => sessionId ?? 'new'
@@ -37,6 +37,12 @@ export type SwarmCard = {
   searching?: boolean
   /** 本轮已检索到的网页来源数（用于卡片展示联网状态） */
   searchCount?: number
+  /** 本成员独立规划并执行的联网检索关键词（成员间完全隔离） */
+  searchQueries?: string[]
+  /** 本成员独立检索到的来源摘要列表 */
+  searchSources?: SwarmSearchSource[]
+  /** 独立联网检索请求失败标记 */
+  searchFailed?: boolean
   /** 失败原因与主对话回复使用同一结构，展示时走同一套本地化文案 */
   error?: AssistantMessage['error']
   /** 若开启第二轮交叉质询，记录其匿名编号（如「方案 A」）与质询意见 */

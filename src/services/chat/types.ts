@@ -93,6 +93,12 @@ export interface ChatLens {
   builtin?: boolean
 }
 
+export type SwarmSearchSource = {
+  title: string
+  url: string
+  siteName?: string | null
+}
+
 export type SwarmSnapshotMember = {
   id: string
   providerId: string
@@ -104,6 +110,10 @@ export type SwarmSnapshotMember = {
   error?: AssistantMessage['error']
   anonymousLabel?: string
   critique?: string
+  searchCount?: number
+  searchQueries?: string[]
+  searchSources?: SwarmSearchSource[]
+  searchFailed?: boolean
 }
 
 export type SwarmSnapshot = {
