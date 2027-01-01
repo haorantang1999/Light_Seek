@@ -234,8 +234,11 @@ export const completeOnce = async (
   } = {}
 ): Promise<string> => {
   const provider = options.providerId ? getProvider(options.providerId) : currentProvider()
-  const { apiKey: currentKey, model, fetchedModels } = useSettings.getState()
-  const apiKey = options.apiKey ?? currentKey ?? ''
+  const { apiKey: currentKey, apiKeys, model, fetchedModels } = useSettings.getState()
+  const apiKey = options.apiKey ?? (options.providerId ? apiKeys[provider.id] : currentKey)
+  if (!apiKey) {
+    throw new ApiError('http', { key: 'settingsFetchModelsNeedKey' }, 401)
+  }
   // 指定了厂商时不再回退到当前聊天模型（它属于另一家厂商）
   const modelId =
     options.model ??

@@ -74,7 +74,7 @@ Most modern AI apps are turning into heavy, ~150–250 MB Electron agent workben
 | Aspect | Light_Seek (Tauri 2) | Browser Web Tabs | Heavy Electron / Agent Suites |
 | --- | --- | --- | --- |
 | **Windows Installer Size** | **~6 MB** (uses native WebView2) | N/A | 100–250 MB+ |
-| **Multi-Model Switching** | 6 providers & 4 protocols in-composer | Separate tab per site | Often buried in settings |
+| **Multi-Model Switching** | 8 providers & 4 protocols in-composer | Separate tab per site | Often buried in settings |
 | **Multi-Model Synthesis** | **Swarm Mode v2** + **Blind Test Arena** | Manual copy-paste | Rarely included or agent-heavy |
 | **API Key Storage** | **Windows Credential Manager (`keyring`)** | Cloud account / cookies | Frequently plaintext JSON / DB |
 | **Office & PDF Attachments** | Native Files API + zero-dep `.docx`/`.pptx`/`.xlsx` & PDF text extraction | Varies wildly per provider | Often requires local RAG / Python |
@@ -93,6 +93,10 @@ Configure all keys in **Settings → General**. Every capability is driven by a 
 | **Kimi** (Moonshot AI) | `kimi-k3.1-pro`, `kimi-k3.1-pro-highspeed`, `kimi-k3` | Anthropic-compatible (Rust HTTP) | — | Vision, long-context reasoning (always-on thinking) |
 | **GLM** (Zhipu AI) | `glm-5.4`, `glm-5.3`, `glm-5.2` | Anthropic-compatible (Rust HTTP) | — | Native PDF (`glm-5.4`), `reasoning_effort`, forced/toggle thinking |
 | **OpenCode Go (Beta)** | **32 dynamic chat models** (auto-synced from `/v1/models`) | 4 protocols via Rust HTTP: Anthropic Messages, OpenAI Chat, **OpenAI Responses**, **Google Gemini** | — | Experimental BYOK, adaptive/budget thinking, `/v1/usage` key verification |
+| **Cheaper Inference** | `claude-haiku-4.5`, `gpt-5.4-mini` | OpenAI Chat (Rust HTTP) | — | Text, local document extraction |
+| **FreeAI** | `auto/chat:free`, `auto/coding:free`, `auto/reasoning:free` | OpenAI Chat (Rust HTTP) | — | Text, local document extraction |
+
+For Cheaper Inference or FreeAI, select the provider in Settings and enter its own API key. Verification requests up to one output token and may incur a [Cheaper Inference charge](https://www.cheaperinference.com/docs). FreeAI Auto can route each request to a different model. [Some providers may train on submitted content](https://www.freeai.com/privacy), including extracted document text.
 
 > **Full-provider Office & document support**: Drop `.docx`, `.pptx`, `.xlsx`, `.pdf`, images (up to 5 MB), or text files (up to 1 MB) onto the composer. DeepSeek uses its Files API (and automatically falls back to client-side OOXML extraction for text-only `deepseek-v4-pro` when rich-layout files contain images). Every other provider receives inline base64 images/PDFs or client-side extracted text via zero-dependency `fflate` / `pdfjs-dist`.
 
@@ -126,7 +130,7 @@ Configure all keys in **Settings → General**. Every capability is driven by a 
 Light_Seek is **100% local-first** with zero telemetry and zero intermediary servers. Your requests go directly from your machine to the official provider endpoint you choose.
 
 - **Encrypted API Key Storage**: Desktop builds store API keys in the **Windows Credential Manager** via Rust `keyring` (service `com.lightseek.desktop`), with automatic verified migration from legacy `localStorage` plaintext keys and fixed-length masking (`••••••••••••`) in the UI.
-- **Hardened Tauri 2 Shell**: Strict non-null Content Security Policy (CSP), provider-only HTTP allowlist (`capabilities/default.json`) covering only the 6 official API origins, and explicit `dragDropEnabled: false` for native WebView2 drag-and-drop.
+- **Hardened Tauri 2 Shell**: Strict non-null Content Security Policy (CSP), provider-only HTTP allowlist (`capabilities/default.json`) covering only the 8 official API origins, and explicit `dragDropEnabled: false` for native WebView2 drag-and-drop.
 - **SSRF-Safe URL Prefetch**: Public URL reading runs inside Rust (`fetch_public_url`) with static SSRF checks, DNS resolution pinning (`resolve_to_addrs`), per-hop redirect re-validation, and strict 8s / 512 KB limits.
 - **Isolated Preview Sandbox**: HTML/SVG previews run inside `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer">` — **never** `allow-same-origin` — with zero external network access by default.
 - **Local Data & Safe Backups**: Conversations, margin threads, search indexes, and original attachments live in local IndexedDB (`DB_VERSION = 12`). ZIP v4 exports **never** include API keys or account settings.

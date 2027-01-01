@@ -160,6 +160,7 @@ export const readErrorText = (text: string): string | null => {
  * 顺序有意义：先匹配更具体的情况。
  */
 const ERROR_TEXT_PATTERNS: ReadonlyArray<readonly [TranslationMessage['key'], RegExp]> = [
+  ['replyApiKeyScope', /api key lacks the scope|insufficient[_ ]scope/i],
   ['replyGoMissingSession', /MissingSessionID|missing\s+x-opencode-session|missing\s+session\s*id/i],
   [
     'replyGoEntitlementError',

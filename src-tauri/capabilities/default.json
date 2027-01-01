@@ -16,7 +16,9 @@
         { "url": "https://api.moonshot.cn/**" },
         { "url": "https://dashscope.aliyuncs.com/**" },
         { "url": "https://open.bigmodel.cn/**" },
-        { "url": "https://opencode.ai/**" }
+        { "url": "https://opencode.ai/**" },
+        { "url": "https://api.cheaperinference.com/v1/chat/completions" },
+        { "url": "https://www.freeai.com/api/v1/chat/completions" }
       ]
     }
   ]

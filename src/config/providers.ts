@@ -150,6 +150,34 @@ export interface ProviderConfig {
   search?: 'deepseek' | 'qwen' | 'anthropic'
 }
 
+// 标准 Chat Completions 只发通用参数，走桌面 HTTP 通道，不启用 Qwen 扩展。
+const standardChat = (
+  id: string,
+  label: string,
+  apiOrigin: string,
+  models: ModelConfig[]
+): ProviderConfig => ({
+  id,
+  label,
+  apiOrigin,
+  defaultModel: models[0].id,
+  enabled: true,
+  models,
+  channel: 'rust',
+  auth: 'bearer',
+  effortField: 'output_config',
+  effortMap: { low: 'low', medium: 'medium', high: 'high', max: 'max' },
+  maxTokens: 16000,
+  files: false,
+  thinkingToggle: false,
+  deepseekExtensions: false,
+  modelsUrl: null,
+  openai: {
+    base: `${apiOrigin}/v1`,
+    thinkingBudget: { low: 0, medium: 0, high: 0, max: 0 },
+  },
+})
+
 export const PROVIDERS: ProviderConfig[] = [
   {
     id: 'deepseek',
@@ -321,6 +349,15 @@ export const PROVIDERS: ProviderConfig[] = [
     deepseekExtensions: false,
     modelsUrl: 'https://opencode.ai/inference/go/v1/models',
   },
+  standardChat('cheaper-inference', 'Cheaper Inference', 'https://api.cheaperinference.com', [
+    { id: 'claude-haiku-4.5', label: 'Claude Haiku 4.5', context: 200000, vision: false },
+    { id: 'gpt-5.4-mini', label: 'GPT-5.4 mini', context: 400000, vision: false },
+  ]),
+  standardChat('freeai', 'FreeAI', 'https://www.freeai.com/api', [
+    { id: 'auto/chat:free', label: 'Auto Chat', context: 128000, vision: false },
+    { id: 'auto/coding:free', label: 'Auto Coding', context: 128000, vision: false },
+    { id: 'auto/reasoning:free', label: 'Auto Reasoning', context: 128000, vision: false },
+  ]),
 ]
 
 export const DEFAULT_PROVIDER_ID = 'deepseek'

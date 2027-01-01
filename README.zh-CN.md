@@ -74,7 +74,7 @@
 | 对比维度 | Light_Seek (Tauri 2) | 浏览器多标签页 | 重型 Electron / Agent 客户端 |
 | --- | --- | --- | --- |
 | **Windows 安装包体积** | **约 6 MB**（复用原生 WebView2） | 无 | 100–250 MB+ |
-| **多厂商模型切换** | 6 家厂商、4 套协议输入框直切 | 各网站来回切标签 | 多隐藏在设置或工作区 |
+| **多厂商模型切换** | 8 家厂商、4 套协议输入框直切 | 各网站来回切标签 | 多隐藏在设置或工作区 |
 | **多模型综合与对比** | **蜂群模式 v2** + **盲测竞技场** | 手动复制粘贴 | 很少内置或过于繁重 |
 | **API Key 安全存储** | **Windows 凭据管理器（`keyring`）** | 依赖云端账号与 Cookie | 常见明文 JSON / SQLite |
 | **Office / PDF 文档阅读** | Files API + 零依赖 `.docx`/`.pptx`/`.xlsx` 与 PDF 抽正文 | 各家支持不一 | 常需额外配置本地 RAG |
@@ -93,6 +93,10 @@
 | **Kimi（月之暗面）** | `kimi-k3.1-pro`、`kimi-k3.1-pro-highspeed`、`kimi-k3` | Anthropic 兼容（Rust HTTP） | — | 视觉理解、超长上下文深度思考 |
 | **GLM（智谱）** | `glm-5.4`、`glm-5.3`、`glm-5.2` | Anthropic 兼容（Rust HTTP） | — | 原生 PDF（`glm-5.4`）、`reasoning_effort`、思考控制 |
 | **OpenCode Go (Beta)** | **32 个动态对话模型**（自动同步 `/v1/models`） | 4 协议经 Rust HTTP：Anthropic / OpenAI Chat / **OpenAI Responses** / **Google Gemini** | — | 实验性 BYOK、自适应/预算思考、`/v1/usage` Key 校验 |
+| **Cheaper Inference** | `claude-haiku-4.5`、`gpt-5.4-mini` | OpenAI Chat（Rust HTTP） | — | 纯文本，文档在本地提取正文 |
+| **FreeAI** | `auto/chat:free`、`auto/coding:free`、`auto/reasoning:free` | OpenAI Chat（Rust HTTP） | — | 纯文本，文档在本地提取正文 |
+
+在设置中选择厂商，填写该厂商自己的 API Key。验证密钥会发送一次输出上限为 1 个 token 的请求，[Cheaper Inference 可能收费](https://www.cheaperinference.com/docs)。FreeAI Auto 每次可能选择不同模型，[部分服务商可能使用提交的内容进行训练](https://www.freeai.com/privacy)，包括从文档提取的正文。
 
 > **全厂商 Office 与文档支持**：直接拖拽 `.docx`、`.pptx`、`.xlsx`、`.pdf`、图片（5 MB）或文本（1 MB）进输入框即可。DeepSeek 优先走 Files API（遇到纯文本模型 `deepseek-v4-pro` 读取含图 `rich_layout_recognition` 文档时自动回退客户端 OOXML 纯文本提取）；其余厂商自动内联 base64 图片/PDF 或零依赖 `fflate` / `pdfjs-dist` 提取正文。
 
@@ -125,7 +129,7 @@
 Light_Seek 坚持 **100% 本地优先**，无遥测、无中转服务器，所有请求从你的电脑直连所选官方模型 API：
 
 - **API Key 系统级加密**：桌面端使用 Rust `keyring` 接入 **Windows 凭据管理器**（服务名 `com.lightseek.desktop`），自动迁移旧版 `localStorage` 明文 Key 并回读校验，界面统一显示固定长度掩码（`••••••••••••`）。
-- **Tauri 2 纵深加固**：启用严格非空 `CSP`、`capabilities/default.json` HTTP 放行收紧为 6 家官方厂商域名白名单，并关闭 `dragDropEnabled` 以恢复 WebView2 原生文件拖拽上传。
+- **Tauri 2 纵深加固**：启用严格非空 `CSP`、`capabilities/default.json` HTTP 放行收紧为 8 家官方厂商域名白名单，并关闭 `dragDropEnabled` 以恢复 WebView2 原生文件拖拽上传。
 - **公网读链接 SSRF 防护**：桌面端由 Rust 命令 `fetch_public_url` 执行抓取，内置静态私网拦截、DNS 二次校验与防重绑定（`resolve_to_addrs`）、手动重定向逐跳复验，以及 8s / 512 KB 限制。
 - **隔离预览沙盒**：HTML/SVG 实时预览运行在 `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer">` 中（**严禁** `allow-same-origin`），默认零外网访问。
 - **本地存储与安全备份**：会话、旁注、检索索引与附件原件均保存在本机 IndexedDB（`DB_VERSION = 12`）。ZIP v4 导出**严格不含**任何 API Key 或账号配置。

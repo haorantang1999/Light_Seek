@@ -8,7 +8,7 @@ import {
   setFetchedModels,
   useSettings,
 } from '../src/services/settings.js'
-import '../src/services/api/client.js'
+import { completeOnce } from '../src/services/api/client.js'
 import {
   buildAnthropicWireBody,
   buildGeminiBody,
@@ -22,6 +22,7 @@ import {
   getAdapter,
   localMessageFor,
   parseOpenCodeModels,
+  type RequestContext,
 } from '../src/services/api/adapters/index.js'
 import type { CreateMessageRequest, MessageStreamEvent } from '../src/services/api/types.js'
 
@@ -153,6 +154,89 @@ describe('Phase 1: OpenAI-compatible wire body (Qwen & standard)', () => {
       true
     )
     assert.equal(omniWire.enable_search, undefined)
+  })
+})
+
+describe('Chat Completions presets over Rust HTTP', () => {
+  for (const [id, url, models] of [
+    [
+      'cheaper-inference',
+      'https://api.cheaperinference.com/v1/chat/completions',
+      ['claude-haiku-4.5', 'gpt-5.4-mini'],
+    ],
+    [
+      'freeai',
+      'https://www.freeai.com/api/v1/chat/completions',
+      ['auto/chat:free', 'auto/coding:free', 'auto/reasoning:free'],
+    ],
+  ] as const) {
+    it(`verifies and streams ${id} with a dedicated bearer key and unmodified model IDs`, async () => {
+      const provider = getProvider(id)
+      const apiKey = `fixture-${id}`
+      const signal = new AbortController().signal
+      const requests: Record<string, unknown>[] = []
+      const adapter = createAdapterForProvider(provider, async (target, init) => {
+        assert.equal(target, url)
+        assert.equal(init?.method, 'POST')
+        const headers = new Headers(init?.headers)
+        assert.equal(headers.get('authorization'), `Bearer ${apiKey}`)
+        assert.equal(headers.has('x-api-key'), false)
+        assert.equal(headers.has('x-opencode-session'), false)
+        const body = JSON.parse(String(init?.body))
+        requests.push(body)
+        return body.stream
+          ? sseResponse(['data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\n'])
+          : Response.json({})
+      })
+      assert.equal(adapter.channel, 'rust')
+      assert.equal(provider.defaultModel, models[0])
+      assert.deepEqual(adapter.models.map((m) => m.id), models)
+      await adapter.verify(buildRequestContext({ providerId: id, apiKey, modelId: '' }), signal)
+      assert.equal(requests[0].model, models[0])
+      assert.equal(requests[0].max_tokens, 1)
+      for (const model of models) {
+        const ctx = buildRequestContext({ providerId: id, apiKey, modelId: model })
+        const events = await Array.fromAsync(adapter.stream(ctx, makeReq({ model }), signal))
+        assert.equal(events.at(-1)?.type, 'message_stop')
+        assert.equal(requests.at(-1)?.model, model)
+        assert.equal(requests.at(-1)?.stream, true)
+        assert.equal(requests.at(-1)?.enable_thinking, undefined)
+        assert.equal(requests.at(-1)?.enable_search, undefined)
+      }
+      assert.equal(requests.length, models.length + 1)
+    })
+  }
+
+  it('uses only the requested provider’s saved key for one-shot calls', async (t) => {
+    const previous = useSettings.getState()
+    t.after(() => useSettings.setState(previous))
+    useSettings.setState({
+      providerId: 'deepseek',
+      apiKey: 'active',
+      apiKeys: { deepseek: 'active', freeai: 'saved' },
+    })
+    const signal = new AbortController().signal
+    const freeai = getAdapter('freeai')
+    t.mock.method(freeai, 'completeOnce', async (ctx: RequestContext) => {
+      assert.equal(ctx.apiKey, 'saved')
+      assert.equal(ctx.modelId, 'auto/chat:free')
+      return { text: 'OK' }
+    })
+    assert.equal(await completeOnce('', 'Hi', signal, 'low', { providerId: 'freeai' }), 'OK')
+    const other = t.mock.method(getAdapter('cheaper-inference'), 'completeOnce', async () => {
+      assert.fail('provider without a key must not receive the prompt')
+    })
+    await assert.rejects(completeOnce('', 'Hi', signal, 'low', { providerId: 'cheaper-inference' }), {
+      status: 401,
+    })
+    assert.equal(other.mock.callCount(), 0)
+  })
+
+  it('localizes insufficient inference scope separately from an invalid key', () => {
+    assert.equal(
+      localMessageFor('The API key lacks the scope this endpoint requires', 403)?.key,
+      'replyApiKeyScope'
+    )
   })
 })
 

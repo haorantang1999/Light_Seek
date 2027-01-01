@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   PROVIDERS,
   getModelSpec,
@@ -89,6 +90,29 @@ describe('property: provider & attachment capability matrix (exhaustive)', () =>
         if (spec.inputModalities.includes('pdf')) {
           assert.equal(modelSupportsVision(model.id, provider.id), true)
         }
+      }
+    }
+  })
+
+  it('keeps the default and scopes each text-only preset to its Chat Completions path', () => {
+    assert.equal(getProvider('').id, 'deepseek')
+    const caps = JSON.parse(readFileSync('src-tauri/capabilities/default.json', 'utf8'))
+    const { allow } = caps.permissions.find(
+      (entry: { identifier?: string }) => entry.identifier === 'http:default'
+    )
+    for (const id of ['cheaper-inference', 'freeai']) {
+      const provider = getProvider(id)
+      const base = provider.openai!.base
+      const origin = new URL(base).origin
+      assert.deepEqual(
+        allow.filter(({ url }: { url: string }) => url.startsWith(origin)),
+        [{ url: `${base}/chat/completions` }]
+      )
+      assert.equal(provider.modelsUrl, null)
+      for (const model of provider.models) {
+        assert.equal(modelSupportsSearch(id, model.id), false)
+        assert.equal(fileAllowedForModel(id, model.id, 'photo.png'), false)
+        assert.equal(shouldExtractPdfText(id, model.id), true)
       }
     }
   })
